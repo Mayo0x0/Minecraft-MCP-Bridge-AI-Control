@@ -20,6 +20,10 @@ public final class Config {
    public static String token = "";
    public static boolean allowCommands = true;
    public static Set<String> blockedCommands = new LinkedHashSet<>(Set.of("stop", "op", "deop", "ban", "ban-ip", "pardon", "pardon-ip", "save-off"));
+   public static boolean https = false;
+   /** Extra host names / IPs the TLS certificate is valid for (localhost and 127.0.0.1 are always included). */
+   public static Set<String> tlsNames = new LinkedHashSet<>();
+   public static String tlsPassword = "";
    public static Path file;
    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -55,18 +59,46 @@ public final class Config {
                   blockedCommands.add(e.getAsString().toLowerCase(Locale.ROOT));
                }
             }
+
+            if (o.has("https")) {
+               https = o.get("https").getAsBoolean();
+            }
+
+            if (o.has("tlsNames")) {
+               tlsNames = new LinkedHashSet<>();
+
+               for (JsonElement e : o.getAsJsonArray("tlsNames")) {
+                  tlsNames.add(e.getAsString().trim());
+               }
+            }
+
+            if (o.has("tlsPassword")) {
+               tlsPassword = o.get("tlsPassword").getAsString();
+            }
          }
       } catch (Exception e) {
          McpBridgeMod.LOG.warn("Unreadable config, using defaults: {}", e.toString());
       }
 
       if (token == null || token.length() < 16) {
-         byte[] b = new byte[24];
-         new SecureRandom().nextBytes(b);
-         token = HexFormat.of().formatHex(b);
+         token = randomHex();
+      }
+
+      if (tlsPassword == null || tlsPassword.length() < 16) {
+         tlsPassword = randomHex();
       }
 
       save();
+   }
+
+   private static String randomHex() {
+      byte[] b = new byte[24];
+      new SecureRandom().nextBytes(b);
+      return HexFormat.of().formatHex(b);
+   }
+
+   public static String scheme() {
+      return https ? "https" : "http";
    }
 
    public static void save() {
@@ -79,6 +111,11 @@ public final class Config {
          JsonArray a = new JsonArray();
          blockedCommands.forEach(a::add);
          o.add("blockedCommands", a);
+         o.addProperty("https", https);
+         JsonArray n = new JsonArray();
+         tlsNames.forEach(n::add);
+         o.add("tlsNames", n);
+         o.addProperty("tlsPassword", tlsPassword);
          Files.createDirectories(file.getParent());
          Files.writeString(file, GSON.toJson(o));
       } catch (Exception e) {

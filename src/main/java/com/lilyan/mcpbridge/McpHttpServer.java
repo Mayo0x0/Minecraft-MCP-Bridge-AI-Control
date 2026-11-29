@@ -7,6 +7,8 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -18,6 +20,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 
 public final class McpHttpServer {
@@ -25,8 +28,15 @@ public final class McpHttpServer {
    static final String VERSION = "1.1.0";
    private HttpServer http;
 
-   public void start() throws IOException {
-      this.http = HttpServer.create(new InetSocketAddress(InetAddress.getByName(Config.bind), Config.port), 0);
+   public void start() throws Exception {
+      InetSocketAddress addr = new InetSocketAddress(InetAddress.getByName(Config.bind), Config.port);
+      if (Config.https) {
+         HttpsServer s = HttpsServer.create(addr, 0);
+         s.setHttpsConfigurator(new HttpsConfigurator(Tls.context(FabricLoader.getInstance().getConfigDir().resolve("mcpbridge"))));
+         this.http = s;
+      } else {
+         this.http = HttpServer.create(addr, 0);
+      }
       this.http.createContext("/mcp", this::handle);
       this.http.createContext("/", ex -> send(ex, 200, "text/plain; charset=utf-8", "Minecraft MCP Bridge OK. Endpoint: /mcp"));
       this.http.setExecutor(Executors.newCachedThreadPool(r -> {

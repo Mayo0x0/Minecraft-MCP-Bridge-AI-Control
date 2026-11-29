@@ -24,6 +24,21 @@ Benötigt `build-tools\jdk-25.*` (Temurin JDK 25) und eine UltimMC-Installation 
 | `save_structure`, `place_structure`, `list_structures` | Vanilla-Strukturdateien (`.nbt`) speichern und platzieren, auch gedreht oder gespiegelt. Gespeichert wird unter `<Welt>/generated/<namespace>/structures/`. |
 | `get_container`, `set_inventory_slot` | Inhalt von Truhen und anderen Containern lesen, einzelne Slots in Containern oder Spieler-Inventaren setzen. |
 
+### HTTPS
+
+HTTPS lässt sich in `config/mcpbridge.json` einschalten:
+
+```json
+"https": true,
+"tlsNames": ["203.0.113.10"]
+```
+
+- **Zertifikat:** Beim Start erzeugt der Mod mit `keytool` aus der Java-Laufzeit ein selbstsigniertes Zertifikat (EC P-256, 10 Jahre gültig). Es gilt für `localhost`, `127.0.0.1`, die `bind`-Adresse und alle Einträge in `tlsNames`.
+- **Dateien:** Der Schlüssel liegt in `config/mcpbridge/keystore.p12`. Das öffentliche Zertifikat für die Clients liegt in `config/mcpbridge/mcpbridge-cert.pem`.
+- **Neu erzeugen:** Ändert sich `tlsNames` oder `bind`, wird das Zertifikat neu erzeugt. Die Clients brauchen danach die neue PEM-Datei.
+- **Clients:** Sie müssen der PEM-Datei vertrauen. Für Node-basierte Clients (Claude Code, `mcp-remote` für Claude Desktop, Cursor, …) geht das über `NODE_EXTRA_CA_CERTS=<Pfad zur PEM-Datei>`. `connect-ai.ps1` richtet das automatisch ein.
+- **Selbsttest ohne Minecraft:** `tools/TlsSelfTest.java` prüft Erzeugung, Namen, Handshake und Neuerzeugung.
+
 Kleinigkeiten:
 - `nearby_entities` sucht jetzt in einer Kugel statt in einem Würfel.
 - `set_gamemode` meldet sich auch, wenn sich der Modus nicht ändert.
@@ -46,3 +61,5 @@ Alle Tests in einer Einzelspielerwelt im Kreativmodus, an einem freien Platz:
 9. `get_block` / `fill_blocks` 2000 Blöcke entfernt (nicht geladener Chunk) → funktioniert. `run_command` `forceload query` zeigt danach keinen übrig gebliebenen Chunk.
 10. `nearby_entities` Radius 5 → nichts weiter als 5 Blöcke entfernt.
 11. `set_gamemode` auf den aktuellen Modus → Meldung „already in … mode“.
+12. HTTPS: In `mcpbridge.json` `"https": true` setzen und Minecraft starten → im Log steht `MCP ready: https://…`, und `mcpbridge-cert.pem` existiert. Danach `connect-ai.ps1 -Ai claude-code -GameDir …` ausführen → Meldung „Minecraft responds“. Claude Code neu starten und ein Tool aufrufen.
+13. HTTP-Anfrage an den HTTPS-Port (`curl http://127.0.0.1:25876/mcp`) → schlägt fehl. Es gibt keinen Rückfall auf unverschlüsseltes HTTP.

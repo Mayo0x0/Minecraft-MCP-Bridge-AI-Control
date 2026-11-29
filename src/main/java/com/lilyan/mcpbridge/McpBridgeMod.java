@@ -36,10 +36,10 @@ public class McpBridgeMod implements ModInitializer {
       try {
          http = new McpHttpServer();
          http.start();
-         LOG.info("MCP ready: http://{}:{}/mcp", Config.bind, Config.port);
+         LOG.info("MCP ready: {}://{}:{}/mcp", Config.scheme(), Config.bind, Config.port);
          LOG.info("To connect an AI (once): {}", connectCommand("claude-desktop"));
       } catch (Exception e) {
-         LOG.error("Could not start the MCP server (port {} already in use?)", Config.port, e);
+         LOG.error("Could not start the MCP server (port {} already in use, or HTTPS certificate problem?)", Config.port, e);
       }
 
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)server -> {
@@ -64,7 +64,7 @@ public class McpBridgeMod implements ModInitializer {
                (LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal("mcp").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)))
                   .executes(
                      c -> {
-                        String url = "http://" + Config.bind + ":" + Config.port + "/mcp";
+                        String url = Config.scheme() + "://" + Config.bind + ":" + Config.port + "/mcp";
                         ((CommandSourceStack)c.getSource())
                            .sendSuccess(
                               () -> Component.literal(

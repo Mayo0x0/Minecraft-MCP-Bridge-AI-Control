@@ -1,27 +1,28 @@
 <#
 .SYNOPSIS
-  Connecte Minecraft MCP Bridge a ton IA (a faire UNE SEULE FOIS).
+  Connects Minecraft MCP Bridge to your AI (needed ONCE).
 
 .DESCRIPTION
-  Ajoute (ou retire) une seule entree nommee "minecraft" dans la configuration de l'IA choisie.
-  - Rien d'autre n'est modifie, et une sauvegarde (.mcpbridge.bak) est creee avant la premiere modification.
-  - Apres ca, la connexion est automatique a chaque lancement du jeu.
-  - Il faut avoir lance Minecraft (avec le mod) au moins une fois, pour que le token existe.
-  - Les fichiers de config sont retrouves automatiquement, meme si leurs dossiers portent des noms inhabituels
-    (installation Microsoft Store, dossier de donnees renomme, etc.).
+  Adds (or removes) a single entry named "minecraft" in the configuration of the chosen AI.
+  - Nothing else is changed, and a backup (.mcpbridge.bak) is created before the first change.
+  - After that the connection is automatic every time the game runs.
+  - Minecraft (with the mod) must have been started at least once so the token exists.
+  - Config files are found automatically, even in unusual folders
+    (Microsoft Store install, renamed data folder, etc.).
+  - If the mod runs with "https": true, the mod's self-signed certificate is trusted for the connection.
 
 .PARAMETER Ai
   claude-desktop | claude-code | codex | cursor | vscode | windsurf | gemini | other
-  (sans ce parametre, un menu s'affiche)
+  (without this parameter a menu is shown)
 
 .PARAMETER GameDir
-  Dossier de Minecraft (defaut : %APPDATA%\.minecraft). A changer avec Prism, CurseForge, etc.
+  Minecraft folder (default: %APPDATA%\.minecraft). Change it for Prism, CurseForge, UltimMC, etc.
 
 .PARAMETER ConfigPath
-  (Optionnel) Chemin exact du fichier de config de l'IA, pour passer outre la detection automatique.
+  (Optional) Exact path of the AI's config file, to skip auto-detection.
 
 .PARAMETER Remove
-  Retire la connexion de l'IA choisie.
+  Removes the connection from the chosen AI.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File connect-ai.ps1 -Ai claude-desktop
@@ -41,24 +42,30 @@ $script:koCount = 0
 
 function Info($m) { Write-Host $m -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "OK  $m" -ForegroundColor Green }
-function Warn($m) { Write-Host "ATTENTION  $m" -ForegroundColor Yellow }
-function Fail($m) { Write-Host "ERREUR  $m" -ForegroundColor Red; exit 1 }
+function Warn($m) { Write-Host "WARNING  $m" -ForegroundColor Yellow }
+function Fail($m) { Write-Host "ERROR  $m" -ForegroundColor Red; exit 1 }
 
-# ---------- 1. Lire la config du mod ----------
+# ---------- 1. Read the mod config ----------
 $cfgFile = Join-Path $GameDir 'config\mcpbridge.json'
 if (-not (Test-Path $cfgFile)) {
-  Fail "Config du mod introuvable : $cfgFile`n    -> Lance Minecraft une fois avec le mod installe, puis relance cette commande.`n    -> Si ton Minecraft est ailleurs (Prism, CurseForge...), ajoute : -GameDir `"C:\chemin\vers\dossier\minecraft`""
+  Fail "Mod config not found: $cfgFile`n    -> Start Minecraft once with the mod installed, then run this command again.`n    -> If your Minecraft is somewhere else (Prism, CurseForge, UltimMC...), add: -GameDir `"C:\path\to\minecraft\folder`""
 }
-try { $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json } catch { Fail "mcpbridge.json illisible : $($_.Exception.Message)" }
+try { $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json } catch { Fail "mcpbridge.json is unreadable: $($_.Exception.Message)" }
 $token = [string]$cfg.token
 $port  = if ($cfg.port) { [int]$cfg.port } else { 25876 }
 $bind  = if ($cfg.bind -and $cfg.bind -ne '0.0.0.0') { [string]$cfg.bind } else { '127.0.0.1' }
-if ($token.Length -lt 16) { Fail "Token invalide dans $cfgFile (relance Minecraft pour en generer un)." }
-$url = "http://${bind}:${port}/mcp"
+$https = [bool]$cfg.https
+if ($token.Length -lt 16) { Fail "Invalid token in $cfgFile (start Minecraft again to generate one)." }
+$scheme = if ($https) { 'https' } else { 'http' }
+$url = "${scheme}://${bind}:${port}/mcp"
 $bearer = "Bearer $token"
 $home_ = $env:USERPROFILE
+$certFile = Join-Path $GameDir 'config\mcpbridge\mcpbridge-cert.pem'
+if ($https -and -not $Remove -and -not (Test-Path $certFile)) {
+  Fail "HTTPS is enabled but the certificate is missing: $certFile`n    -> Start Minecraft once with `"https`": true so the mod creates it."
+}
 
-# ---------- 2. Ecriture JSON sure (leve une exception si le fichier est invalide : on n'y touche pas) ----------
+# ---------- 2. Safe JSON writing (throws if the file is invalid: then it is left untouched) ----------
 function Set-JsonEntry([string]$path, [string]$rootKey, $entry) {
   $dir = Split-Path $path -Parent
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
@@ -66,10 +73,10 @@ function Set-JsonEntry([string]$path, [string]$rootKey, $entry) {
   if (Test-Path $path) {
     $raw = Get-Content $path -Raw
     if ($raw -and $raw.Trim().Length -gt 0) {
-      try { $obj = $raw | ConvertFrom-Json } catch { throw "ce n'est pas un JSON valide, je n'y touche pas ($($_.Exception.Message))" }
+      try { $obj = $raw | ConvertFrom-Json } catch { throw "not valid JSON, leaving it untouched ($($_.Exception.Message))" }
     }
     $bak = "$path.mcpbridge.bak"
-    if (-not (Test-Path $bak)) { Copy-Item $path $bak; Info "Sauvegarde : $bak" }
+    if (-not (Test-Path $bak)) { Copy-Item $path $bak; Info "Backup: $bak" }
   }
   if ($null -eq $obj) { $obj = [pscustomobject]@{} }
   if (-not ($obj.PSObject.Properties.Name -contains $rootKey)) {
@@ -86,11 +93,11 @@ function Set-JsonEntry([string]$path, [string]$rootKey, $entry) {
 }
 
 function Apply-Json([string]$path, [string]$rootKey, $entry) {
-  try { Set-JsonEntry $path $rootKey $entry; Ok "Fichier mis a jour : $path"; $script:okCount++ }
-  catch { Warn "Echec sur $path : $($_.Exception.Message)"; $script:koCount++ }
+  try { Set-JsonEntry $path $rootKey $entry; Ok "File updated: $path"; $script:okCount++ }
+  catch { Warn "Failed on $path : $($_.Exception.Message)"; $script:koCount++ }
 }
 
-# ---------- 3. Ecriture TOML (Codex) : uniquement le bloc [mcp_servers.minecraft] ----------
+# ---------- 3. TOML writing (Codex): only the [mcp_servers.minecraft] block ----------
 function Apply-Codex([string]$path) {
   try {
     $dir = Split-Path $path -Parent
@@ -99,7 +106,7 @@ function Apply-Codex([string]$path) {
     if (Test-Path $path) {
       $lines = @(Get-Content $path)
       $bak = "$path.mcpbridge.bak"
-      if (-not (Test-Path $bak)) { Copy-Item $path $bak; Info "Sauvegarde : $bak" }
+      if (-not (Test-Path $bak)) { Copy-Item $path $bak; Info "Backup: $bak" }
     }
     $out = New-Object System.Collections.Generic.List[string]
     $skip = $false
@@ -115,12 +122,33 @@ function Apply-Codex([string]$path) {
       $out.Add('http_headers = { "Authorization" = "' + $bearer + '" }')
     }
     [System.IO.File]::WriteAllText($path, (($out -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
-    Ok "Fichier mis a jour : $path"; $script:okCount++
-  } catch { Warn "Echec sur $path : $($_.Exception.Message)"; $script:koCount++ }
+    Ok "File updated: $path"; $script:okCount++
+  } catch { Warn "Failed on $path : $($_.Exception.Message)"; $script:koCount++ }
 }
 
-# ---------- 4. Recherche de fichiers par NOM (rapide, bornee, sans dependre des noms de dossiers) ----------
-# Parcours en largeur avec garde-fous : profondeur max, temps max, dossiers de cache ignores.
+# ---------- 4. HTTPS: make Node-based AIs trust the mod's self-signed certificate ----------
+function Trust-CertForNode {
+  if (-not $https -or $Remove) { return }
+  $current = [Environment]::GetEnvironmentVariable('NODE_EXTRA_CA_CERTS', 'User')
+  if (-not $current) {
+    [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', $certFile, 'User')
+    Ok "User environment variable NODE_EXTRA_CA_CERTS set to $certFile (restart the AI app so it picks it up)."
+  } elseif ($current -ieq $certFile) {
+    Ok "NODE_EXTRA_CA_CERTS already points to the mod certificate."
+  } else {
+    Warn "NODE_EXTRA_CA_CERTS already points to another file ($current); it was NOT changed."
+    Warn "Append the content of $certFile to that file, otherwise HTTPS connections to the mod will be rejected."
+  }
+}
+
+function Show-CertHint {
+  if (-not $https -or $Remove) { return }
+  Info "HTTPS uses a self-signed certificate: $certFile"
+  Info "If this AI rejects the connection, make it trust that certificate (Node-based apps: NODE_EXTRA_CA_CERTS)."
+}
+
+# ---------- 5. Find files by NAME (fast, bounded, independent of folder names) ----------
+# Breadth-first search with safeguards: max depth, max time, cache folders skipped.
 function Find-ConfigFiles([string]$fileName, [string[]]$roots, [int]$maxDepth, [double]$budgetSec, [bool]$hintOnly) {
   $found = New-Object System.Collections.Generic.List[string]
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -140,7 +168,7 @@ function Find-ConfigFiles([string]$fileName, [string[]]$roots, [int]$maxDepth, [
         $leaf = [System.IO.Path]::GetFileName($s)
         if ($leaf -match $junk) { continue }
         $h = $inHint -or ($leaf -match $hint)
-        # mode rapide : sous le 1er niveau, on ne descend que dans les dossiers dont le nom evoque Claude/Anthropic
+        # fast mode: below the first level only descend into folders whose name suggests Claude/Anthropic
         if ($hintOnly -and $d -ge 1 -and -not $h) { continue }
         $q.Enqueue(@($s, ($d + 1), $h))
       }
@@ -153,30 +181,30 @@ function Get-ClaudeDesktopConfigs {
   $name = 'claude_desktop_config.json'
   $all = New-Object System.Collections.Generic.List[string]
 
-  # a) emplacements habituels
+  # a) usual location
   $all.Add((Join-Path $env:APPDATA "Claude\$name"))
-  # b) version Microsoft Store / MSIX : on demande a Windows le nom exact du paquet
+  # b) Microsoft Store / MSIX version: ask Windows for the exact package name
   try {
     foreach ($pk in (Get-AppxPackage -Name '*Claude*' -ErrorAction Stop)) {
       $all.Add((Join-Path $env:LOCALAPPDATA "Packages\$($pk.PackageFamilyName)\LocalCache\Roaming\Claude\$name"))
       $all.Add((Join-Path $env:LOCALAPPDATA "Packages\$($pk.PackageFamilyName)\LocalCache\Local\Claude\$name"))
     }
   } catch { }
-  # c) recherche rapide par nom de fichier (dossiers evoquant Claude/Anthropic)
+  # c) fast search by file name (folders that suggest Claude/Anthropic)
   foreach ($f in (Find-ConfigFiles $name @($env:LOCALAPPDATA, $env:APPDATA) 7 5 $true)) { $all.Add($f) }
 
   $res = @(); $seen = @{}
   foreach ($p in $all) {
     if ((Test-Path $p) -and -not $seen.ContainsKey($p.ToLower()) -and ($p -notmatch '\.(bak|old|tmp)$')) { $seen[$p.ToLower()] = $true; $res += $p }
   }
-  # d) rien trouve ? recherche large (tous les dossiers, plus lente)
+  # d) nothing found? wide search (all folders, slower)
   if ($res.Count -eq 0) {
-    Info "Recherche approfondie du fichier de config de Claude Desktop (quelques secondes)..."
+    Info "Searching deeper for the Claude Desktop config file (a few seconds)..."
     foreach ($f in (Find-ConfigFiles $name @($env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE) 6 15 $false)) {
       if (-not $seen.ContainsKey($f.ToLower()) -and ($f -notmatch '\.(bak|old|tmp)$')) { $seen[$f.ToLower()] = $true; $res += $f }
     }
   }
-  # le plus recemment utilise d'abord (c'est le fichier "vivant")
+  # most recently used first (that is the "live" file)
   return @($res | Sort-Object { (Get-Item $_).LastWriteTime } -Descending)
 }
 
@@ -186,32 +214,32 @@ function Get-ClaudeDesktopProcess {
     Select-Object -First 1
 }
 
-# ---------- 5. Les IA supportees ----------
+# ---------- 6. Supported AIs ----------
 $targets = [ordered]@{
-  'claude-desktop' = 'Claude Desktop (application Windows, y compris version Microsoft Store)'
+  'claude-desktop' = 'Claude Desktop (Windows app, including the Microsoft Store version)'
   'claude-code'    = 'Claude Code (terminal)'
   'codex'          = 'OpenAI Codex (CLI / extension)'
   'cursor'         = 'Cursor'
   'vscode'         = 'VS Code (GitHub Copilot / agent)'
   'windsurf'       = 'Windsurf'
   'gemini'         = 'Gemini CLI'
-  'other'          = 'Autre IA : affiche juste l''adresse et le token'
+  'other'          = 'Other AI: just show the address and token'
 }
 
 if (-not $Ai) {
   Write-Host ""
-  Info "Quelle IA veux-tu connecter ?"
+  Info "Which AI do you want to connect?"
   $keys = @($targets.Keys)
   for ($i = 0; $i -lt $keys.Count; $i++) { Write-Host ("  {0}) {1}" -f ($i + 1), $targets[$keys[$i]]) }
-  $n = Read-Host "Numero"
-  if ($n -notmatch '^\d+$' -or [int]$n -lt 1 -or [int]$n -gt $keys.Count) { Fail "Choix invalide." }
+  $n = Read-Host "Number"
+  if ($n -notmatch '^\d+$' -or [int]$n -lt 1 -or [int]$n -gt $keys.Count) { Fail "Invalid choice." }
   $Ai = $keys[[int]$n - 1]
 }
 $Ai = $Ai.ToLower()
-if (-not $targets.Contains($Ai)) { Fail "IA inconnue : '$Ai'. Choix possibles : $($targets.Keys -join ', ')" }
+if (-not $targets.Contains($Ai)) { Fail "Unknown AI: '$Ai'. Possible choices: $($targets.Keys -join ', ')" }
 
 Write-Host ""
-$verb = if ($Remove) { "Retrait de" } else { "Connexion de" }
+$verb = if ($Remove) { "Removing" } else { "Connecting" }
 Info "$verb $($targets[$Ai]) ..."
 
 switch ($Ai) {
@@ -219,30 +247,36 @@ switch ($Ai) {
   'claude-desktop' {
     if (-not $Remove) {
       if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
-        Warn "Node.js (npx) est introuvable. Claude Desktop en a besoin pour se connecter a Minecraft."
-        Warn "Installe-le (version LTS) : https://nodejs.org puis relance cette commande."
+        Warn "Node.js (npx) was not found. Claude Desktop needs it to connect to Minecraft."
+        Warn "Install it (LTS version): https://nodejs.org then run this command again."
         exit 1
       }
     }
     if (Get-ClaudeDesktopProcess) {
-      Warn "Claude Desktop est ouvert. Quitte-le COMPLETEMENT (icone pres de l'horloge > Quitter), sinon il peut effacer le changement."
-      [void](Read-Host "Appuie sur Entree quand c'est fait")
+      Warn "Claude Desktop is open. Quit it COMPLETELY (icon next to the clock > Quit), otherwise it may overwrite the change."
+      [void](Read-Host "Press Enter when done")
     }
     if ($ConfigPath) { $files = @($ConfigPath) } else { $files = @(Get-ClaudeDesktopConfigs) }
     if ($files.Count -eq 0) {
       $files = @((Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'))
-      Warn "Aucun fichier de config Claude Desktop trouve : je cree $($files[0])."
-      Warn "Si Claude Desktop ne voit pas 'minecraft' : ouvre Claude Desktop > Parametres > Developpeur > Modifier la config, note le chemin du fichier, puis relance avec -ConfigPath `"chemin`"."
+      Warn "No Claude Desktop config file found: creating $($files[0])."
+      Warn "If Claude Desktop does not show 'minecraft': open Claude Desktop > Settings > Developer > Edit Config, note the file path, then run again with -ConfigPath `"path`"."
     } else {
-      Info "Fichier(s) de config Claude Desktop trouve(s) : $($files.Count)"
+      Info "Claude Desktop config file(s) found: $($files.Count)"
     }
+    $mcpArgs = @('-y', 'mcp-remote', $url)
+    if (-not $https) { $mcpArgs += '--allow-http' }
+    $mcpArgs += @('--header', 'Authorization:${MCP_AUTH}')
+    $envBlock = [ordered]@{ MCP_AUTH = $bearer }
+    # mcp-remote is a Node process: point it at the mod's certificate
+    if ($https) { $envBlock['NODE_EXTRA_CA_CERTS'] = $certFile }
     $entry = [pscustomobject]@{
       command = 'npx'
-      args    = @('-y', 'mcp-remote', $url, '--allow-http', '--header', 'Authorization:${MCP_AUTH}')
-      env     = [pscustomobject]@{ MCP_AUTH = $bearer }
+      args    = $mcpArgs
+      env     = [pscustomobject]$envBlock
     }
     foreach ($f in $files) { Apply-Json $f 'mcpServers' $entry }
-    Info "Rouvre Claude Desktop : 'minecraft' apparait dans Parametres > Developpeur (serveur 'running')."
+    Info "Reopen Claude Desktop: 'minecraft' shows up in Settings > Developer (server 'running')."
   }
 
   'claude-code' {
@@ -251,30 +285,33 @@ switch ($Ai) {
       & claude mcp remove $Name --scope user 2>$null | Out-Null
       if (-not $Remove) {
         & claude mcp add --transport http --scope user $Name $url --header "Authorization: $bearer" | Out-Null
-        if ($LASTEXITCODE -ne 0) { Fail "'claude mcp add' a echoue." }
+        if ($LASTEXITCODE -ne 0) { Fail "'claude mcp add' failed." }
       }
-      Ok "Claude Code configure via sa commande officielle."; $script:okCount++
+      Ok "Claude Code configured with its official command."; $script:okCount++
     } else {
       $path = if ($ConfigPath) { $ConfigPath } else { Join-Path $home_ '.claude.json' }
-      if (-not (Test-Path $path)) { Fail "Claude Code n'est pas installe (commande 'claude' et $path introuvables)." }
+      if (-not (Test-Path $path)) { Fail "Claude Code is not installed ('claude' command and $path not found)." }
       $entry = [pscustomobject]@{ type = 'http'; url = $url; headers = [pscustomobject]@{ Authorization = $bearer } }
       Apply-Json $path 'mcpServers' $entry
     }
-    Info "Ouvre une nouvelle session Claude Code (tape /mcp pour verifier)."
+    Trust-CertForNode
+    Info "Open a new Claude Code session (type /mcp to check)."
   }
 
   'codex' {
     $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $home_ '.codex' }
     $path = if ($ConfigPath) { $ConfigPath } else { Join-Path $codexHome 'config.toml' }
     Apply-Codex $path
-    Info "Relance Codex (tape /mcp dans Codex pour verifier)."
+    Show-CertHint
+    Info "Restart Codex (type /mcp in Codex to check)."
   }
 
   'cursor' {
     $path = if ($ConfigPath) { $ConfigPath } else { Join-Path $home_ '.cursor\mcp.json' }
     $entry = [pscustomobject]@{ url = $url; headers = [pscustomobject]@{ Authorization = $bearer } }
     Apply-Json $path 'mcpServers' $entry
-    Info "Redemarre Cursor, puis Settings > MCP : 'minecraft' doit avoir un point vert."
+    Trust-CertForNode
+    Info "Restart Cursor, then Settings > MCP: 'minecraft' should have a green dot."
   }
 
   'vscode' {
@@ -287,49 +324,63 @@ switch ($Ai) {
     }
     $entry = [pscustomobject]@{ type = 'http'; url = $url; headers = [pscustomobject]@{ Authorization = $bearer } }
     foreach ($p in $paths) { Apply-Json $p 'servers' $entry }
-    Info "Dans VS Code : Chat > mode Agent > icone outils : 'minecraft' doit apparaitre (accepte la confiance du serveur)."
+    Trust-CertForNode
+    Info "In VS Code: Chat > Agent mode > tools icon: 'minecraft' should appear (accept trusting the server)."
   }
 
   'windsurf' {
     $path = if ($ConfigPath) { $ConfigPath } else { Join-Path $home_ '.codeium\windsurf\mcp_config.json' }
     $entry = [pscustomobject]@{ serverUrl = $url; headers = [pscustomobject]@{ Authorization = $bearer } }
     Apply-Json $path 'mcpServers' $entry
-    Info "Redemarre Windsurf."
+    Trust-CertForNode
+    Info "Restart Windsurf."
   }
 
   'gemini' {
     $path = if ($ConfigPath) { $ConfigPath } else { Join-Path $home_ '.gemini\settings.json' }
     $entry = [pscustomobject]@{ httpUrl = $url; headers = [pscustomobject]@{ Authorization = $bearer } }
     Apply-Json $path 'mcpServers' $entry
-    Info "Relance Gemini CLI (tape /mcp pour verifier)."
+    Trust-CertForNode
+    Info "Restart Gemini CLI (type /mcp to check)."
   }
 
   'other' {
     Write-Host ""
-    Write-Host "  Adresse (MCP, HTTP) : $url"
-    Write-Host "  En-tete             : Authorization: $bearer"
-    Write-Host "  (ou ajoute ?token=... a l'adresse si ton IA ne gere pas les en-tetes)"
+    Write-Host "  Address (MCP, HTTP) : $url"
+    Write-Host "  Header              : Authorization: $bearer"
+    Write-Host "  (or add ?token=... to the address if your AI does not support headers)"
+    if ($https) { Write-Host "  Certificate         : $certFile (self-signed, your AI must trust it)" }
     Write-Host ""
-    Write-Host "  Si ton IA ne parle qu'en 'stdio' : npx -y mcp-remote $url --allow-http --header `"Authorization:Bearer <token>`""
+    $allow = if ($https) { '' } else { ' --allow-http' }
+    Write-Host "  If your AI only speaks 'stdio': npx -y mcp-remote $url$allow --header `"Authorization:Bearer <token>`""
     exit 0
   }
 }
 
-if ($script:okCount -eq 0 -and $script:koCount -gt 0) { Fail "Aucun fichier n'a pu etre modifie (voir les messages ci-dessus)." }
+if ($script:okCount -eq 0 -and $script:koCount -gt 0) { Fail "No file could be changed (see the messages above)." }
 
-# ---------- 6. Test ----------
+# ---------- 7. Test ----------
 if (-not $Remove) {
   Write-Host ""
   try {
+    if ($https) {
+      # trust exactly the mod's certificate for this one request, nothing else
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $thumb = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certFile)).GetCertHashString()
+      [Net.ServicePointManager]::ServerCertificateValidationCallback = { param($s, $c, $ch, $e) $c.GetCertHashString() -eq $thumb }.GetNewClosure()
+    }
     $null = Invoke-RestMethod -Uri $url -Method Post -Headers @{ Authorization = $bearer } -ContentType 'application/json' `
       -Body '{"jsonrpc":"2.0","id":1,"method":"ping"}' -TimeoutSec 3
-    Ok "Minecraft repond : le mod est bien joignable."
+    Ok "Minecraft responds: the mod is reachable."
   } catch {
-    Info "Minecraft n'est pas lance en ce moment : c'est normal. La connexion se fera toute seule au prochain lancement du jeu."
+    Info "Minecraft did not answer ($($_.Exception.Message))."
+    Info "If the game is not running that's fine: the connection happens automatically the next time it runs."
+  } finally {
+    [Net.ServicePointManager]::ServerCertificateValidationCallback = $null
   }
   Write-Host ""
-  Info "Termine. Tu n'as plus rien a refaire : lance Minecraft, puis ton IA, et dis-lui par exemple 'Donne-moi l'etat du serveur Minecraft'."
-  Info "Pour deconnecter : relance la meme commande avec -Remove"
+  Info "Done. Nothing else to do: start Minecraft, then your AI, and ask it e.g. 'Give me the status of the Minecraft server'."
+  Info "To disconnect: run the same command again with -Remove"
 } else {
-  Ok "Connexion retiree."
+  Ok "Connection removed."
 }
