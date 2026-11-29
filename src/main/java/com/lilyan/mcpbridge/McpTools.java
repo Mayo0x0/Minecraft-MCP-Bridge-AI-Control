@@ -374,8 +374,26 @@ public final class McpTools {
             o.addProperty("raining", s.overworld().isRaining());
             o.addProperty("thundering", s.overworld().isThundering());
             o.addProperty("daytime", cmd(s, "time query day"));
+            JsonArray mods = new JsonArray();
+            RegistryInfo.contentCounts().keySet().forEach(mods::add);
+            o.add("content_mod_namespaces", mods);
             return o;
          }
+      );
+      reg(
+         "list_registry",
+         "What exists in this game, including modded content: blocks (with their state properties), items, entity types, any other registry (enchantment, worldgen/biome ...), installed mods, or commands (with syntax). Filter with namespace (mod id) and search (words matched against id and English name). Use it before building with modded blocks or using unfamiliar commands.",
+         schema(
+            "*registry|string|block, item, entity_type, enchantment, worldgen/biome, ... or: mods, commands, registries (lists registry ids)",
+            "namespace|string|Only entries of this namespace, e.g. a mod id (registries only)",
+            "search|string|Words that must all appear in id or name, e.g. 'road sign'",
+            "offset|integer|Skip this many results (paging, default 0)",
+            "limit|integer|Max results (default 200, max 1000)",
+            "all|boolean|registry=mods: also list library mods without own content (default false)"
+         ),
+         (s, a) -> RegistryInfo.list(
+            s, req(a, "registry"), str(a, "namespace"), str(a, "search"), Math.max(0, intv(a, "offset", 0)), Math.max(1, Math.min(1000, intv(a, "limit", 200))), bool(a, "all", false)
+         )
       );
       reg("list_players", "Lists online players with position, dimension and health.", schema(), (s, a) -> {
          JsonArray arr = new JsonArray();
