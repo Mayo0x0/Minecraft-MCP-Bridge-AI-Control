@@ -3,6 +3,7 @@ package com.lilyan.mcpbridge;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,24 +12,42 @@ import java.util.Map;
 import java.util.TreeMap;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 public final class McpTools {
    public static final Map<String, McpTools.Tool> TOOLS = new LinkedHashMap<>();
+   static final int MAX_REGION_BLOCKS = 8192;
+   static final int MAX_HEIGHTMAP_COLUMNS = 4096;
 
    private McpTools() {
    }
@@ -74,11 +93,11 @@ public final class McpTools {
    private static String req(JsonObject a, String k) {
       String v = str(a, k);
       if (v == null || v.isBlank()) {
-         throw new IllegalArgumentException("Paramètre manquant : " + k);
-      } else if (v.indexOf(10) < 0 && v.indexOf(13) < 0) {
+         throw new IllegalArgumentException("Missing parameter: " + k);
+      } else if (v.indexOf('\n') < 0 && v.indexOf('\r') < 0) {
          return v;
       } else {
-         throw new IllegalArgumentException("Retour à la ligne interdit dans : " + k);
+         throw new IllegalArgumentException("Line breaks are not allowed in: " + k);
       }
    }
 
@@ -86,12 +105,20 @@ public final class McpTools {
       if (a.has(k) && !a.get(k).isJsonNull()) {
          return a.get(k).getAsDouble();
       } else {
-         throw new IllegalArgumentException("Paramètre manquant : " + k);
+         throw new IllegalArgumentException("Missing parameter: " + k);
       }
+   }
+
+   private static int ix(JsonObject a, String k) {
+      return (int)Math.floor(num(a, k));
    }
 
    private static int intv(JsonObject a, String k, int def) {
       return a.has(k) && !a.get(k).isJsonNull() ? a.get(k).getAsInt() : def;
+   }
+
+   private static boolean bool(JsonObject a, String k, boolean def) {
+      return a.has(k) && !a.get(k).isJsonNull() ? a.get(k).getAsBoolean() : def;
    }
 
    private static String f(double d) {
@@ -101,7 +128,7 @@ public final class McpTools {
    private static String playerName(JsonObject a, String k) {
       String n = req(a, k);
       if (!n.matches("[A-Za-z0-9_.]{1,32}")) {
-         throw new IllegalArgumentException("Nom de joueur invalide : " + n);
+         throw new IllegalArgumentException("Invalid player name: " + n);
       } else {
          return n;
       }
@@ -110,7 +137,7 @@ public final class McpTools {
    private static ServerPlayer player(MinecraftServer s, String name) {
       ServerPlayer p = s.getPlayerList().getPlayerByName(name);
       if (p == null) {
-         throw new IllegalArgumentException("Joueur introuvable (hors ligne ?) : " + name);
+         throw new IllegalArgumentException("Player not found (offline?): " + name);
       } else {
          return p;
       }
@@ -121,7 +148,7 @@ public final class McpTools {
       if (d == null || d.isBlank()) {
          return "";
       } else if (!d.matches("[a-z0-9_:./-]+")) {
-         throw new IllegalArgumentException("Dimension invalide : " + d);
+         throw new IllegalArgumentException("Invalid dimension: " + d);
       } else {
          return "execute in " + d + " run ";
       }
@@ -137,7 +164,7 @@ public final class McpTools {
             }
          }
 
-         throw new IllegalArgumentException("Dimension inconnue : " + d);
+         throw new IllegalArgumentException("Unknown dimension: " + d);
       } else {
          return s.overworld();
       }
@@ -147,6 +174,31 @@ public final class McpTools {
       return BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
    }
 
+   private static String blockId(BlockState st) {
+      return BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString();
+   }
+
+   private static BlockState parseBlock(ServerLevel l, String spec) {
+      try {
+         return BlockStateParser.parseForBlock(l.registryAccess().lookupOrThrow(Registries.BLOCK), spec, true).blockState();
+      } catch (CommandSyntaxException e) {
+         throw new IllegalArgumentException("Invalid block '" + spec + "': " + e.getMessage());
+      }
+   }
+
+   @SuppressWarnings({"unchecked", "rawtypes"})
+   private static String propValue(BlockState st, Property p) {
+      return p.getName(st.getValue(p));
+   }
+
+   private static BlockPos pos(JsonObject a) {
+      return new BlockPos(ix(a, "x"), ix(a, "y"), ix(a, "z"));
+   }
+
+   private static String xyz(BlockPos p) {
+      return "(" + p.getX() + ", " + p.getY() + ", " + p.getZ() + ")";
+   }
+
    static String run(MinecraftServer s, String cmd, String asPlayer, boolean checkBlock) {
       String c = cmd.trim();
       if (c.startsWith("/")) {
@@ -154,17 +206,17 @@ public final class McpTools {
       }
 
       if (c.isEmpty()) {
-         throw new IllegalArgumentException("Commande vide");
+         throw new IllegalArgumentException("Empty command");
       }
 
       if (checkBlock) {
          if (!Config.allowCommands) {
-            throw new IllegalStateException("run_command est désactivé (allowCommands=false dans la config)");
+            throw new IllegalStateException("run_command is disabled (allowCommands=false in the config)");
          }
 
          String first = c.split("\\s+")[0].toLowerCase(Locale.ROOT);
          if (Config.blockedCommands.contains(first)) {
-            throw new IllegalStateException("Commande bloquée par la config : " + first);
+            throw new IllegalStateException("Command blocked by the config: " + first);
          }
       }
 
@@ -195,7 +247,7 @@ public final class McpTools {
       }
 
       s.getCommands().performPrefixedCommand(stack, c);
-      return out.isEmpty() ? "(commande exécutée, aucune sortie)" : String.join("\n", out);
+      return out.isEmpty() ? "(command executed, no output)" : String.join("\n", out);
    }
 
    private static String cmd(MinecraftServer s, String c) {
@@ -218,29 +270,90 @@ public final class McpTools {
       o.addProperty("gamemode", p.gameMode.getGameModeForPlayer().getName());
       o.addProperty("main_hand", itemId(p.getMainHandItem()));
       if (withInventory) {
-         JsonArray inv = new JsonArray();
-
-         for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
-            ItemStack st = p.getInventory().getItem(i);
-            if (!st.isEmpty()) {
-               JsonObject e = new JsonObject();
-               e.addProperty("slot", i);
-               e.addProperty("item", itemId(st));
-               e.addProperty("count", st.getCount());
-               inv.add(e);
-            }
-         }
-
-         o.add("inventory", inv);
+         o.add("inventory", itemsJson(p.getInventory()));
       }
 
       return o;
    }
 
+   private static JsonArray itemsJson(Container c) {
+      JsonArray inv = new JsonArray();
+      for (int i = 0; i < c.getContainerSize(); i++) {
+         ItemStack st = c.getItem(i);
+         if (!st.isEmpty()) {
+            JsonObject e = new JsonObject();
+            e.addProperty("slot", i);
+            e.addProperty("item", itemId(st));
+            e.addProperty("count", st.getCount());
+            inv.add(e);
+         }
+      }
+      return inv;
+   }
+
+   private static Container containerAt(ServerLevel l, BlockPos p) {
+      BlockEntity be = l.getBlockEntity(p);
+      if (be instanceof Container c) {
+         return c;
+      }
+      throw new IllegalArgumentException("No container at " + xyz(p) + " (found " + blockId(l.getBlockState(p)) + ")");
+   }
+
+   private static Identifier structureId(String n) {
+      if (!n.matches("([a-z0-9_.-]+:)?[a-z0-9_./-]+") || n.contains("..")) {
+         throw new IllegalArgumentException("Invalid structure name (use lowercase letters, digits, _ - . /): " + n);
+      }
+      return n.contains(":") ? Identifier.parse(n) : Identifier.fromNamespaceAndPath("mcp", n);
+   }
+
+   private static Rotation rotation(String r) {
+      return switch (r == null ? "0" : r.toLowerCase(Locale.ROOT)) {
+         case "0", "none" -> Rotation.NONE;
+         case "90", "clockwise_90" -> Rotation.CLOCKWISE_90;
+         case "180", "clockwise_180" -> Rotation.CLOCKWISE_180;
+         case "270", "counterclockwise_90" -> Rotation.COUNTERCLOCKWISE_90;
+         default -> throw new IllegalArgumentException("Invalid rotation (0, 90, 180, 270): " + r);
+      };
+   }
+
+   private static Mirror mirror(String m) {
+      return switch (m == null ? "none" : m.toLowerCase(Locale.ROOT)) {
+         case "none" -> Mirror.NONE;
+         case "left_right" -> Mirror.LEFT_RIGHT;
+         case "front_back" -> Mirror.FRONT_BACK;
+         default -> throw new IllegalArgumentException("Invalid mirror (none, left_right, front_back): " + m);
+      };
+   }
+
+   private static Heightmap.Types heightmapType(String t) {
+      return switch (t == null ? "world_surface" : t.toLowerCase(Locale.ROOT)) {
+         case "world_surface" -> Heightmap.Types.WORLD_SURFACE;
+         case "motion_blocking" -> Heightmap.Types.MOTION_BLOCKING;
+         case "motion_blocking_no_leaves" -> Heightmap.Types.MOTION_BLOCKING_NO_LEAVES;
+         case "ocean_floor" -> Heightmap.Types.OCEAN_FLOOR;
+         default -> throw new IllegalArgumentException("Invalid type (world_surface, motion_blocking, motion_blocking_no_leaves, ocean_floor): " + t);
+      };
+   }
+
+   private static String fill(MinecraftServer s, JsonObject a) {
+      String mode = str(a, "mode");
+      if (mode != null && !List.of("replace", "hollow", "outline", "destroy", "keep").contains(mode)) {
+         throw new IllegalArgumentException("Invalid mode: " + mode);
+      }
+      ServerLevel l = level(s, a);
+      String block = req(a, "block");
+      parseBlock(l, block);
+      int x1 = ix(a, "x1"), y1 = ix(a, "y1"), z1 = ix(a, "z1"), x2 = ix(a, "x2"), y2 = ix(a, "y2"), z2 = ix(a, "z2");
+      List<BlockPos> box = Edits.box(x1, y1, z1, x2, y2, z2);
+      String command = in(a) + "fill " + x1 + " " + y1 + " " + z1 + " " + x2 + " " + y2 + " " + z2 + " " + block + (mode != null ? " " + mode : "");
+      String label = "fill_blocks " + block + " " + xyz(new BlockPos(x1, y1, z1)) + "-" + xyz(new BlockPos(x2, y2, z2));
+      return Edits.loaded(l, x1, z1, x2, z2, () -> Edits.tracked(l, label, box, () -> cmd(s, command)));
+   }
+
    static {
       reg(
          "get_server_status",
-         "État du serveur Minecraft : version, joueurs en ligne, performances (ms par tick), dimensions, météo, heure.",
+         "Minecraft server status: version, players online, performance (ms per tick), dimensions, weather, time of day.",
          schema(),
          (s, a) -> {
             JsonObject o = new JsonObject();
@@ -262,7 +375,7 @@ public final class McpTools {
             return o;
          }
       );
-      reg("list_players", "Liste les joueurs connectés avec position, dimension et vie.", schema(), (s, a) -> {
+      reg("list_players", "Lists online players with position, dimension and health.", schema(), (s, a) -> {
          JsonArray arr = new JsonArray();
 
          for (ServerPlayer p : s.getPlayerList().getPlayers()) {
@@ -273,22 +386,22 @@ public final class McpTools {
       });
       reg(
          "get_player_info",
-         "Infos détaillées d'un joueur (position, vie, faim, mode de jeu, inventaire complet).",
-         schema("*player|string|Nom du joueur"),
+         "Detailed player info: position, health, food, game mode and full inventory with slot numbers.",
+         schema("*player|string|Player name"),
          (s, a) -> playerJson(player(s, playerName(a, "player")), true)
       );
       reg(
          "run_command",
-         "Exécute n'importe quelle commande Minecraft (sans le /) avec les droits maximum et renvoie le résultat. Ex: 'time set day', 'summon minecraft:creeper 0 70 0', 'effect give Steve speed 60 2'. as_player = exécuter en tant que ce joueur (pour ~ ~ ~ et @s). Sans as_player, utilise des coordonnées explicites.",
-         schema("*command|string|La commande, sans le /", "as_player|string|Nom du joueur qui exécute (optionnel)"),
+         "Runs any Minecraft command (without the /) with full permissions and returns its output. E.g. 'time set day', 'summon minecraft:creeper 0 70 0', 'effect give Steve speed 60 2'. as_player = run as this player (for ~ ~ ~ and @s); without it use explicit coordinates. Changes made with run_command are NOT recorded for undo.",
+         schema("*command|string|The command, without the /", "as_player|string|Player who runs it (optional)"),
          (s, a) -> run(s, req(a, "command"), str(a, "as_player"), true)
       );
       reg(
          "send_chat",
-         "Envoie un message dans le chat (à tous, ou à un seul joueur).",
-         schema("*message|string|Le message", "player|string|Destinataire (sinon tout le monde)"),
+         "Sends a chat message (to everyone, or to one player).",
+         schema("*message|string|The message", "player|string|Recipient (otherwise everyone)"),
          (s, a) -> {
-            Component c = Component.literal("[IA] " + req(a, "message"));
+            Component c = Component.literal("[AI] " + req(a, "message"));
             String to = str(a, "player");
             if (to != null && !to.isBlank()) {
                player(s, to).sendSystemMessage(c);
@@ -296,62 +409,67 @@ public final class McpTools {
                s.getPlayerList().broadcastSystemMessage(c, false);
             }
 
-            return "Message envoyé";
+            return "Message sent";
          }
       );
       reg(
          "get_recent_chat",
-         "Derniers messages écrits par les joueurs dans le chat (pour réagir à ce qu'ils disent).",
-         schema("limit|integer|Nombre de messages (défaut 20, max 100)"),
+         "Most recent chat messages written by players (to react to what they say).",
+         schema("limit|integer|Number of messages (default 20, max 100)"),
          (s, a) -> {
             int n = Math.max(1, Math.min(100, intv(a, "limit", 20)));
             List<String> all = new ArrayList<>(McpBridgeMod.CHAT);
             List<String> sub = all.subList(Math.max(0, all.size() - n), all.size());
-            return sub.isEmpty() ? "(aucun message)" : String.join("\n", sub);
+            return sub.isEmpty() ? "(no messages)" : String.join("\n", sub);
          }
       );
       reg(
          "teleport_player",
-         "Téléporte un joueur à des coordonnées (dimension optionnelle : overworld, the_nether, the_end).",
-         schema("*player|string|Joueur", "*x|number|X", "*y|number|Y", "*z|number|Z", "dimension|string|Dimension (optionnel)"),
+         "Teleports a player to coordinates (optional dimension: overworld, the_nether, the_end).",
+         schema("*player|string|Player", "*x|number|X", "*y|number|Y", "*z|number|Z", "dimension|string|Dimension (optional)"),
          (s, a) -> cmd(s, in(a) + "tp " + playerName(a, "player") + " " + f(num(a, "x")) + " " + f(num(a, "y")) + " " + f(num(a, "z")))
       );
       reg(
          "give_item",
-         "Donne un objet à un joueur.",
-         schema("*player|string|Joueur", "*item|string|Id de l'objet, ex: minecraft:diamond_sword", "count|integer|Quantité (défaut 1)"),
+         "Gives an item to a player (added to free inventory slots). To set a specific slot use set_inventory_slot.",
+         schema("*player|string|Player", "*item|string|Item id, e.g. minecraft:diamond_sword", "count|integer|Amount (default 1)"),
          (s, a) -> cmd(s, "give " + playerName(a, "player") + " " + req(a, "item") + " " + Math.max(1, intv(a, "count", 1)))
       );
       reg(
          "set_gamemode",
-         "Change le mode de jeu d'un joueur.",
-         schema("*player|string|Joueur", "*mode|string|survival, creative, adventure ou spectator"),
+         "Changes a player's game mode.",
+         schema("*player|string|Player", "*mode|string|survival, creative, adventure or spectator"),
          (s, a) -> {
             String m = req(a, "mode").toLowerCase(Locale.ROOT);
             if (!List.of("survival", "creative", "adventure", "spectator").contains(m)) {
-               throw new IllegalArgumentException("Mode invalide : " + m);
-            } else {
-               return cmd(s, "gamemode " + m + " " + playerName(a, "player"));
+               throw new IllegalArgumentException("Invalid mode: " + m);
             }
+            String name = playerName(a, "player");
+            ServerPlayer p = player(s, name);
+            if (p.gameMode.getGameModeForPlayer().getName().equals(m)) {
+               return name + " is already in " + m + " mode (unchanged).";
+            }
+            String out = cmd(s, "gamemode " + m + " " + name);
+            return out.startsWith("(command executed") ? name + " is now in " + m + " mode." : out;
          }
       );
       reg(
          "set_time",
-         "Change l'heure : day, noon, night, midnight ou un nombre de ticks.",
-         schema("*time|string|day, noon, night, midnight ou ticks"),
+         "Sets the time of day: day, noon, night, midnight or a number of ticks.",
+         schema("*time|string|day, noon, night, midnight or ticks"),
          (s, a) -> {
             String tx = req(a, "time");
             if (!tx.matches("[a-z0-9]+")) {
-               throw new IllegalArgumentException("Heure invalide");
+               throw new IllegalArgumentException("Invalid time");
             } else {
                return cmd(s, "time set " + tx);
             }
          }
       );
-      reg("set_weather", "Change la météo.", schema("*weather|string|clear, rain ou thunder", "duration|integer|Durée en secondes (optionnel)"), (s, a) -> {
+      reg("set_weather", "Changes the weather.", schema("*weather|string|clear, rain or thunder", "duration|integer|Duration in seconds (optional)"), (s, a) -> {
          String w = req(a, "weather").toLowerCase(Locale.ROOT);
          if (!List.of("clear", "rain", "thunder").contains(w)) {
-            throw new IllegalArgumentException("Météo invalide : " + w);
+            throw new IllegalArgumentException("Invalid weather: " + w);
          }
 
          int d = intv(a, "duration", 0);
@@ -359,23 +477,48 @@ public final class McpTools {
       });
       reg(
          "get_block",
-         "Lit le bloc à une position.",
-         schema("*x|integer|X", "*y|integer|Y", "*z|integer|Z", "dimension|string|Dimension (optionnel)"),
+         "Reads the block at a position, including its block state properties (e.g. facing, half) and block entity type. Unloaded chunks are loaded automatically.",
+         schema("*x|integer|X", "*y|integer|Y", "*z|integer|Z", "dimension|string|Dimension (optional)"),
          (s, a) -> {
             ServerLevel l = level(s, a);
-            BlockPos bp = new BlockPos((int)num(a, "x"), (int)num(a, "y"), (int)num(a, "z"));
-            return !l.hasChunkAt(bp) ? "Chunk non chargé à cet endroit" : BuiltInRegistries.BLOCK.getKey(l.getBlockState(bp).getBlock()).toString();
+            BlockPos bp = pos(a);
+            return Edits.loaded(l, bp, bp, () -> {
+               BlockState st = l.getBlockState(bp);
+               JsonObject o = new JsonObject();
+               o.addProperty("block", blockId(st));
+               o.addProperty("state", BlockStateParser.serialize(st));
+               JsonObject props = new JsonObject();
+               for (Property<?> p : st.getProperties()) {
+                  props.addProperty(p.getName(), propValue(st, p));
+               }
+               o.add("properties", props);
+               BlockEntity be = l.getBlockEntity(bp);
+               if (be != null) {
+                  o.addProperty("block_entity", BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType()).toString());
+                  if (be instanceof Container c) {
+                     o.addProperty("container_slots", c.getContainerSize());
+                  }
+               }
+               return o;
+            });
          }
       );
       reg(
          "set_block",
-         "Place un bloc (ex: minecraft:diamond_block ou minecraft:oak_stairs[facing=north]).",
-         schema("*x|integer|X", "*y|integer|Y", "*z|integer|Z", "*block|string|Bloc", "dimension|string|Dimension (optionnel)"),
-         (s, a) -> cmd(s, in(a) + "setblock " + (int)num(a, "x") + " " + (int)num(a, "y") + " " + (int)num(a, "z") + " " + req(a, "block"))
+         "Places a block (e.g. minecraft:diamond_block or minecraft:oak_stairs[facing=north]). Recorded for undo.",
+         schema("*x|integer|X", "*y|integer|Y", "*z|integer|Z", "*block|string|Block", "dimension|string|Dimension (optional)"),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            BlockPos bp = pos(a);
+            String block = req(a, "block");
+            parseBlock(l, block);
+            String command = in(a) + "setblock " + bp.getX() + " " + bp.getY() + " " + bp.getZ() + " " + block;
+            return Edits.loaded(l, bp, bp, () -> Edits.tracked(l, "set_block " + block + " at " + xyz(bp), List.of(bp), () -> cmd(s, command)));
+         }
       );
       reg(
          "fill_blocks",
-         "Remplit un cuboïde de blocs (max 32768 blocs). Utilise 'minecraft:air' pour creuser.",
+         "Fills a cuboid with a block (max 32768 blocks). Use 'minecraft:air' to dig. Recorded for undo.",
          schema(
             "*x1|integer|X1",
             "*y1|integer|Y1",
@@ -383,38 +526,13 @@ public final class McpTools {
             "*x2|integer|X2",
             "*y2|integer|Y2",
             "*z2|integer|Z2",
-            "*block|string|Bloc",
-            "mode|string|replace (défaut), hollow, outline, destroy, keep",
-            "dimension|string|Dimension (optionnel)"
+            "*block|string|Block",
+            "mode|string|replace (default), hollow, outline, destroy, keep",
+            "dimension|string|Dimension (optional)"
          ),
-         (s, a) -> {
-            String mode = str(a, "mode");
-            if (mode != null && !List.of("replace", "hollow", "outline", "destroy", "keep").contains(mode)) {
-               throw new IllegalArgumentException("Mode invalide : " + mode);
-            } else {
-               return cmd(
-                  s,
-                  in(a)
-                     + "fill "
-                     + (int)num(a, "x1")
-                     + " "
-                     + (int)num(a, "y1")
-                     + " "
-                     + (int)num(a, "z1")
-                     + " "
-                     + (int)num(a, "x2")
-                     + " "
-                     + (int)num(a, "y2")
-                     + " "
-                     + (int)num(a, "z2")
-                     + " "
-                     + req(a, "block")
-                     + (mode != null ? " " + mode : "")
-               );
-            }
-         }
+         McpTools::fill
       );
-      JsonObject pb = schema("*blocks|array|Liste de {x,y,z,block} (max 1000)", "dimension|string|Dimension (optionnel)");
+      JsonObject pb = schema("*blocks|array|List of {x,y,z,block} (max 1000)", "dimension|string|Dimension (optional)");
       JsonObject items = new JsonObject();
       items.addProperty("type", "object");
       JsonObject ip = new JsonObject();
@@ -432,87 +550,101 @@ public final class McpTools {
       pb.getAsJsonObject("properties").getAsJsonObject("blocks").add("items", items);
       reg(
          "place_blocks",
-         "Place plusieurs blocs d'un coup (pour construire des structures). Max 1000 blocs.",
+         "Places many individual blocks at once (for building structures). Max 1000 blocks, placed in list order. The whole call is one undo step.",
          pb,
          (s, a) -> {
             JsonArray arr = a.getAsJsonArray("blocks");
-            if (arr != null && arr.size() <= 1000) {
-               String prefix = in(a);
-               int ok = 0;
-               int fail = 0;
-
-               for (JsonElement e : arr) {
-                  JsonObject b = e.getAsJsonObject();
-                  String r = cmd(s, prefix + "setblock " + (int)num(b, "x") + " " + (int)num(b, "y") + " " + (int)num(b, "z") + " " + req(b, "block"));
-                  if (!r.toLowerCase(Locale.ROOT).contains("could not")
-                     && !r.toLowerCase(Locale.ROOT).contains("unknown")
-                     && !r.toLowerCase(Locale.ROOT).contains("expected")) {
-                     ok++;
-                  } else {
-                     fail++;
-                  }
-               }
-
-               return ok + " blocs placés (ou inchangés), " + fail + " échecs";
-            } else {
-               throw new IllegalArgumentException("blocks manquant ou > 1000");
+            if (arr == null || arr.size() > 1000) {
+               throw new IllegalArgumentException("blocks missing or more than 1000");
             }
+            ServerLevel l = level(s, a);
+            String prefix = in(a);
+            List<BlockPos> positions = new ArrayList<>();
+            List<String> commands = new ArrayList<>();
+            List<String> errors = new ArrayList<>();
+            int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+
+            for (JsonElement e : arr) {
+               JsonObject b = e.getAsJsonObject();
+               BlockPos bp = pos(b);
+               String block = req(b, "block");
+               try {
+                  parseBlock(l, block);
+               } catch (IllegalArgumentException ex) {
+                  if (errors.size() < 10) {
+                     errors.add(xyz(bp) + ": " + ex.getMessage());
+                  }
+                  continue;
+               }
+               positions.add(bp);
+               commands.add(prefix + "setblock " + bp.getX() + " " + bp.getY() + " " + bp.getZ() + " " + block);
+               minX = Math.min(minX, bp.getX());
+               maxX = Math.max(maxX, bp.getX());
+               minZ = Math.min(minZ, bp.getZ());
+               maxZ = Math.max(maxZ, bp.getZ());
+            }
+
+            int failed = arr.size() - positions.size();
+            if (positions.isEmpty()) {
+               return "0 blocks placed, " + failed + " invalid" + (errors.isEmpty() ? "" : "\n" + String.join("\n", errors));
+            }
+            int bx1 = minX, bz1 = minZ, bx2 = maxX, bz2 = maxZ;
+            String report = Edits.loaded(l, bx1, bz1, bx2, bz2, () -> Edits.tracked(l, "place_blocks (" + positions.size() + " blocks)", positions, () -> {
+               commands.forEach(c -> cmd(s, c));
+               return positions.size() + " blocks processed, " + failed + " invalid";
+            }));
+            return errors.isEmpty() ? report : report + "\n" + String.join("\n", errors);
          }
       );
       reg(
          "scan_area",
-         "Compte les blocs (hors air) autour d'un point, rayon max 10. Utile pour 'voir' le terrain.",
+         "Counts blocks (excluding air) in a cube around a point, radius max 10. For positions use read_region or get_heightmap.",
          schema(
-            "*x|integer|Centre X",
-            "*y|integer|Centre Y",
-            "*z|integer|Centre Z",
-            "radius|integer|Rayon (défaut 5, max 10)",
-            "dimension|string|Dimension (optionnel)"
+            "*x|integer|Center X",
+            "*y|integer|Center Y",
+            "*z|integer|Center Z",
+            "radius|integer|Radius (default 5, max 10)",
+            "dimension|string|Dimension (optional)"
          ),
          (s, a) -> {
             ServerLevel l = level(s, a);
             int r = Math.max(1, Math.min(10, intv(a, "radius", 5)));
-            int cx = (int)num(a, "x");
-            int cy = (int)num(a, "y");
-            int cz = (int)num(a, "z");
-            Map<String, Integer> counts = new TreeMap<>();
-            int unloaded = 0;
-            MutableBlockPos m = new MutableBlockPos();
+            int cx = ix(a, "x");
+            int cy = ix(a, "y");
+            int cz = ix(a, "z");
+            return Edits.loaded(l, cx - r, cz - r, cx + r, cz + r, () -> {
+               Map<String, Integer> counts = new TreeMap<>();
+               MutableBlockPos m = new MutableBlockPos();
 
-            for (int dx = -r; dx <= r; dx++) {
-               for (int dy = -r; dy <= r; dy++) {
-                  for (int dz = -r; dz <= r; dz++) {
-                     m.set(cx + dx, cy + dy, cz + dz);
-                     if (!l.hasChunkAt(m)) {
-                        unloaded++;
-                     } else {
-                        BlockState st = l.getBlockState(m);
+               for (int dx = -r; dx <= r; dx++) {
+                  for (int dy = -r; dy <= r; dy++) {
+                     for (int dz = -r; dz <= r; dz++) {
+                        BlockState st = l.getBlockState(m.set(cx + dx, cy + dy, cz + dz));
                         if (!st.isAir()) {
-                           counts.merge(BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString(), 1, Integer::sum);
+                           counts.merge(blockId(st), 1, Integer::sum);
                         }
                      }
                   }
                }
-            }
 
-            JsonObject o = new JsonObject();
-            JsonObject c = new JsonObject();
-            counts.forEach(c::addProperty);
-            o.add("blocks", c);
-            o.addProperty("unloaded_positions", unloaded);
-            return o;
+               JsonObject o = new JsonObject();
+               JsonObject c = new JsonObject();
+               counts.forEach(c::addProperty);
+               o.add("blocks", c);
+               return o;
+            });
          }
       );
       reg(
          "nearby_entities",
-         "Liste les entités (mobs, objets, joueurs...) autour d'un joueur ou d'un point. Rayon max 64.",
+         "Lists entities (mobs, items, players...) within a sphere around a player or a point. Radius max 64.",
          schema(
-            "player|string|Centre = ce joueur",
-            "x|number|Centre X (si pas de joueur)",
-            "y|number|Centre Y",
-            "z|number|Centre Z",
-            "radius|number|Rayon (défaut 16, max 64)",
-            "dimension|string|Dimension (si coordonnées)"
+            "player|string|Center = this player",
+            "x|number|Center X (if no player)",
+            "y|number|Center Y",
+            "z|number|Center Z",
+            "radius|number|Radius (default 16, max 64)",
+            "dimension|string|Dimension (with coordinates)"
          ),
          (s, a) -> {
             String pn = str(a, "player");
@@ -529,7 +661,7 @@ public final class McpTools {
 
             double r = Math.max(1.0, Math.min(64.0, a.has("radius") ? a.get("radius").getAsDouble() : 16.0));
             AABB box = new AABB(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r);
-            List<Entity> list = l.getEntities((Entity)null, box, ex -> true);
+            List<Entity> list = l.getEntities((Entity)null, box, ex -> ex.distanceToSqr(c) <= r * r);
             list.sort((e1, e2) -> Double.compare(e1.distanceToSqr(c), e2.distanceToSqr(c)));
             JsonArray arr = new JsonArray();
 
@@ -557,9 +689,320 @@ public final class McpTools {
       );
       reg(
          "spawn_entity",
-         "Fait apparaître une entité (ex: minecraft:zombie).",
-         schema("*entity|string|Id de l'entité", "*x|number|X", "*y|number|Y", "*z|number|Z", "dimension|string|Dimension (optionnel)"),
+         "Spawns an entity (e.g. minecraft:zombie). Not recorded for undo.",
+         schema("*entity|string|Entity id", "*x|number|X", "*y|number|Y", "*z|number|Z", "dimension|string|Dimension (optional)"),
          (s, a) -> cmd(s, in(a) + "summon " + req(a, "entity") + " " + f(num(a, "x")) + " " + f(num(a, "y")) + " " + f(num(a, "z")))
+      );
+
+      // ---------- undo ----------
+      reg(
+         "undo",
+         "Reverts the most recent block edits made with set_block, fill_blocks, place_blocks, place_structure or set_inventory_slot on a container (last "
+            + Edits.MAX_STEPS
+            + " steps, kept in memory until the server restarts). Does not revert run_command, spawned entities or player inventories.",
+         schema("steps|integer|How many edits to revert (default 1, max " + Edits.MAX_STEPS + ")"),
+         (s, a) -> {
+            int n = Math.max(1, Math.min(Edits.MAX_STEPS, intv(a, "steps", 1)));
+            List<String> done = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+               String r = Edits.undoLast(s);
+               if (r == null) {
+                  break;
+               }
+               done.add("Undone: " + r);
+            }
+            return done.isEmpty() ? "Nothing to undo." : String.join("\n", done);
+         }
+      );
+      reg("undo_history", "Lists the edits that can be undone, newest first.", schema(), (s, a) -> {
+         List<Edits.Snapshot> h = Edits.history();
+         JsonArray arr = new JsonArray();
+         long now = System.currentTimeMillis();
+         for (int i = h.size() - 1; i >= 0; i--) {
+            Edits.Snapshot snap = h.get(i);
+            JsonObject o = new JsonObject();
+            o.addProperty("step", h.size() - i);
+            o.addProperty("edit", snap.label());
+            o.addProperty("dimension", snap.dimension().identifier().toString());
+            o.addProperty("blocks", snap.entries().size());
+            o.addProperty("seconds_ago", (now - snap.time()) / 1000);
+            arr.add(o);
+         }
+         return arr;
+      });
+
+      // ---------- terrain / region reading ----------
+      reg(
+         "get_heightmap",
+         "Surface heights and top blocks for an area (max " + MAX_HEIGHTMAP_COLUMNS + " columns, e.g. 64x64). rows[i] is z = z1+i, values left to right are x = x1.. ; height = y of the first free block above the surface, so the top block is at height-1. top_rows index into top_palette.",
+         schema(
+            "*x1|integer|X1",
+            "*z1|integer|Z1",
+            "*x2|integer|X2",
+            "*z2|integer|Z2",
+            "type|string|world_surface (default), motion_blocking, motion_blocking_no_leaves (ignores trees), ocean_floor (ignores water)",
+            "dimension|string|Dimension (optional)"
+         ),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            Heightmap.Types type = heightmapType(str(a, "type"));
+            int x1 = Math.min(ix(a, "x1"), ix(a, "x2")), x2 = Math.max(ix(a, "x1"), ix(a, "x2"));
+            int z1 = Math.min(ix(a, "z1"), ix(a, "z2")), z2 = Math.max(ix(a, "z1"), ix(a, "z2"));
+            long cols = (long)(x2 - x1 + 1) * (z2 - z1 + 1);
+            if (cols > MAX_HEIGHTMAP_COLUMNS) {
+               throw new IllegalArgumentException("Area has " + cols + " columns, max " + MAX_HEIGHTMAP_COLUMNS);
+            }
+            return Edits.loaded(l, x1, z1, x2, z2, () -> {
+               Map<String, Integer> palette = new LinkedHashMap<>();
+               JsonArray rows = new JsonArray();
+               JsonArray tops = new JsonArray();
+               int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
+               MutableBlockPos m = new MutableBlockPos();
+               for (int z = z1; z <= z2; z++) {
+                  StringBuilder hr = new StringBuilder();
+                  StringBuilder tr = new StringBuilder();
+                  for (int x = x1; x <= x2; x++) {
+                     int h = l.getHeight(type, x, z);
+                     min = Math.min(min, h);
+                     max = Math.max(max, h);
+                     String top = h > l.getMinY() ? blockId(l.getBlockState(m.set(x, h - 1, z))) : "minecraft:void_air";
+                     int idx = palette.computeIfAbsent(top, k -> palette.size());
+                     if (x > x1) {
+                        hr.append(' ');
+                        tr.append(' ');
+                     }
+                     hr.append(h);
+                     tr.append(idx);
+                  }
+                  rows.add(hr.toString());
+                  tops.add(tr.toString());
+               }
+               JsonObject o = new JsonObject();
+               o.addProperty("x1", x1);
+               o.addProperty("z1", z1);
+               o.addProperty("x2", x2);
+               o.addProperty("z2", z2);
+               o.addProperty("type", type.name().toLowerCase(Locale.ROOT));
+               o.addProperty("min_height", min);
+               o.addProperty("max_height", max);
+               o.add("rows", rows);
+               JsonArray pal = new JsonArray();
+               palette.keySet().forEach(pal::add);
+               o.add("top_palette", pal);
+               o.add("top_rows", tops);
+               return o;
+            });
+         }
+      );
+      reg(
+         "read_region",
+         "Returns every block of a cuboid layer by layer (max " + MAX_REGION_BLOCKS + " blocks, e.g. 20x20x20), to 'see' builds exactly. layers go from y1 upwards; in each layer rows[i] is z = z1+i and values left to right are x = x1.. ; numbers index into palette (full block states).",
+         schema("*x1|integer|X1", "*y1|integer|Y1", "*z1|integer|Z1", "*x2|integer|X2", "*y2|integer|Y2", "*z2|integer|Z2", "dimension|string|Dimension (optional)"),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            int x1 = Math.min(ix(a, "x1"), ix(a, "x2")), x2 = Math.max(ix(a, "x1"), ix(a, "x2"));
+            int y1 = Math.min(ix(a, "y1"), ix(a, "y2")), y2 = Math.max(ix(a, "y1"), ix(a, "y2"));
+            int z1 = Math.min(ix(a, "z1"), ix(a, "z2")), z2 = Math.max(ix(a, "z1"), ix(a, "z2"));
+            long vol = (long)(x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
+            if (vol > MAX_REGION_BLOCKS) {
+               throw new IllegalArgumentException("Region has " + vol + " blocks, max " + MAX_REGION_BLOCKS);
+            }
+            return Edits.loaded(l, x1, z1, x2, z2, () -> {
+               Map<BlockState, Integer> palette = new LinkedHashMap<>();
+               JsonArray layers = new JsonArray();
+               MutableBlockPos m = new MutableBlockPos();
+               for (int y = y1; y <= y2; y++) {
+                  JsonArray rows = new JsonArray();
+                  for (int z = z1; z <= z2; z++) {
+                     StringBuilder r = new StringBuilder();
+                     for (int x = x1; x <= x2; x++) {
+                        int idx = palette.computeIfAbsent(l.getBlockState(m.set(x, y, z)), k -> palette.size());
+                        if (x > x1) {
+                           r.append(' ');
+                        }
+                        r.append(idx);
+                     }
+                     rows.add(r.toString());
+                  }
+                  JsonObject layer = new JsonObject();
+                  layer.addProperty("y", y);
+                  layer.add("rows", rows);
+                  layers.add(layer);
+               }
+               JsonObject o = new JsonObject();
+               o.addProperty("x1", x1);
+               o.addProperty("y1", y1);
+               o.addProperty("z1", z1);
+               o.addProperty("x2", x2);
+               o.addProperty("y2", y2);
+               o.addProperty("z2", z2);
+               JsonArray pal = new JsonArray();
+               palette.keySet().forEach(st -> pal.add(BlockStateParser.serialize(st)));
+               o.add("palette", pal);
+               o.add("layers", layers);
+               return o;
+            });
+         }
+      );
+
+      // ---------- structures (vanilla .nbt, same as structure blocks) ----------
+      reg(
+         "save_structure",
+         "Saves a cuboid (blocks, container contents, optionally entities) as a structure file <world>/generated/<namespace>/structures/<name>.nbt. Structure void blocks are skipped.",
+         schema(
+            "*name|string|Structure name, e.g. house or mcp:houses/small (default namespace mcp)",
+            "*x1|integer|X1",
+            "*y1|integer|Y1",
+            "*z1|integer|Z1",
+            "*x2|integer|X2",
+            "*y2|integer|Y2",
+            "*z2|integer|Z2",
+            "include_entities|boolean|Also save entities (default false)",
+            "dimension|string|Dimension (optional)"
+         ),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            Identifier id = structureId(req(a, "name"));
+            int x1 = Math.min(ix(a, "x1"), ix(a, "x2")), x2 = Math.max(ix(a, "x1"), ix(a, "x2"));
+            int y1 = Math.min(ix(a, "y1"), ix(a, "y2")), y2 = Math.max(ix(a, "y1"), ix(a, "y2"));
+            int z1 = Math.min(ix(a, "z1"), ix(a, "z2")), z2 = Math.max(ix(a, "z1"), ix(a, "z2"));
+            long vol = (long)(x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
+            if (vol > Edits.MAX_BLOCKS) {
+               throw new IllegalArgumentException("Structure has " + vol + " blocks, max " + Edits.MAX_BLOCKS);
+            }
+            StructureTemplateManager mgr = s.getStructureTemplateManager();
+            return Edits.loaded(l, x1, z1, x2, z2, () -> {
+               StructureTemplate t = mgr.getOrCreate(id);
+               t.fillFromWorld(l, new BlockPos(x1, y1, z1), new BlockPos(x2 - x1 + 1, y2 - y1 + 1, z2 - z1 + 1), bool(a, "include_entities", false), List.of(Blocks.STRUCTURE_VOID));
+               t.setAuthor("mcp");
+               if (!mgr.save(id)) {
+                  throw new IllegalStateException("Could not write structure file for " + id);
+               }
+               return "Saved structure " + id + " (" + (x2 - x1 + 1) + "x" + (y2 - y1 + 1) + "x" + (z2 - z1 + 1) + ")";
+            });
+         }
+      );
+      reg(
+         "place_structure",
+         "Places a saved structure (from save_structure, a structure block or a data pack) with its minimum corner at x,y,z. Rotation turns around that corner. Recorded for undo (blocks only, not entities).",
+         schema(
+            "*name|string|Structure name, e.g. house or minecraft:igloo/top",
+            "*x|integer|X",
+            "*y|integer|Y",
+            "*z|integer|Z",
+            "rotation|string|0 (default), 90, 180 or 270 degrees clockwise",
+            "mirror|string|none (default), left_right or front_back",
+            "include_entities|boolean|Also place saved entities (default false)",
+            "dimension|string|Dimension (optional)"
+         ),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            Identifier id = structureId(req(a, "name"));
+            StructureTemplate t = s.getStructureTemplateManager().get(id).orElseThrow(() -> new IllegalArgumentException("Structure not found: " + id));
+            BlockPos at = pos(a);
+            StructurePlaceSettings settings = new StructurePlaceSettings()
+               .setRotation(rotation(str(a, "rotation")))
+               .setMirror(mirror(str(a, "mirror")))
+               .setIgnoreEntities(!bool(a, "include_entities", false));
+            BoundingBox bb = t.getBoundingBox(settings, at);
+            List<BlockPos> box = Edits.box(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ());
+            String size = bb.getXSpan() + "x" + bb.getYSpan() + "x" + bb.getZSpan();
+            return Edits.loaded(l, bb.minX(), bb.minZ(), bb.maxX(), bb.maxZ(), () -> Edits.tracked(l, "place_structure " + id + " at " + xyz(at), box, () -> {
+               if (!t.placeInWorld(l, at, at, settings, l.getRandom(), Block.UPDATE_CLIENTS)) {
+                  throw new IllegalStateException("Structure " + id + " could not be placed (empty?)");
+               }
+               return "Placed " + id + " at " + xyz(at) + ", size " + size + ", occupies " + xyz(new BlockPos(bb.minX(), bb.minY(), bb.minZ())) + "-" + xyz(new BlockPos(bb.maxX(), bb.maxY(), bb.maxZ()));
+            }));
+         }
+      );
+      reg(
+         "list_structures",
+         "Lists saved structures that can be placed.",
+         schema("include_vanilla|boolean|Also list the built-in minecraft: structures (many, default false)"),
+         (s, a) -> {
+            boolean vanilla = bool(a, "include_vanilla", false);
+            JsonArray arr = new JsonArray();
+            s.getStructureTemplateManager()
+               .listTemplates()
+               .filter(id -> vanilla || !id.getNamespace().equals("minecraft"))
+               .map(Identifier::toString)
+               .sorted()
+               .forEach(arr::add);
+            return arr;
+         }
+      );
+
+      // ---------- containers and inventories ----------
+      reg(
+         "get_container",
+         "Lists the contents of a container block (chest, barrel, furnace, hopper, shulker box, ...) with slot numbers.",
+         schema("*x|integer|X", "*y|integer|Y", "*z|integer|Z", "dimension|string|Dimension (optional)"),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            BlockPos bp = pos(a);
+            return Edits.loaded(l, bp, bp, () -> {
+               Container c = containerAt(l, bp);
+               JsonObject o = new JsonObject();
+               o.addProperty("block", blockId(l.getBlockState(bp)));
+               o.addProperty("slots", c.getContainerSize());
+               o.add("items", itemsJson(c));
+               return o;
+            });
+         }
+      );
+      reg(
+         "set_inventory_slot",
+         "Sets one slot of a container block (give x,y,z) or of a player's inventory (give player). count 0 or item minecraft:air empties the slot. Player slots: 0-8 hotbar, 9-35 main, 36-39 armor (feet to head), 40 offhand. Container edits are recorded for undo, player inventories are not. For items with enchantments/components use run_command 'item replace'.",
+         schema(
+            "player|string|Player whose inventory to edit",
+            "x|integer|Container X",
+            "y|integer|Container Y",
+            "z|integer|Container Z",
+            "*slot|integer|Slot number",
+            "item|string|Item id, e.g. minecraft:bread (empty = clear slot)",
+            "count|integer|Amount (default 1, capped at the max stack size; 0 clears)",
+            "dimension|string|Dimension of the container (optional)"
+         ),
+         (s, a) -> {
+            int slot = intv(a, "slot", -1);
+            int count = intv(a, "count", 1);
+            String itemStr = str(a, "item");
+            ItemStack stack;
+            if (itemStr == null || itemStr.isBlank() || count <= 0) {
+               stack = ItemStack.EMPTY;
+            } else {
+               Identifier iid = Identifier.parse(itemStr.contains(":") ? itemStr : "minecraft:" + itemStr);
+               Item item = BuiltInRegistries.ITEM.getOptional(iid).orElseThrow(() -> new IllegalArgumentException("Unknown item: " + itemStr));
+               stack = new ItemStack(item, 1);
+               stack.setCount(Math.min(count, stack.getMaxStackSize()));
+            }
+            String what = stack.isEmpty() ? "empty" : stack.getCount() + "x " + itemId(stack);
+
+            String pn = str(a, "player");
+            if (pn != null && !pn.isBlank()) {
+               ServerPlayer p = player(s, playerName(a, "player"));
+               if (slot < 0 || slot >= p.getInventory().getContainerSize()) {
+                  throw new IllegalArgumentException("Slot must be 0-" + (p.getInventory().getContainerSize() - 1));
+               }
+               p.getInventory().setItem(slot, stack);
+               p.getInventory().setChanged();
+               return "Set slot " + slot + " of " + p.getName().getString() + " to " + what;
+            }
+
+            ServerLevel l = level(s, a);
+            BlockPos bp = pos(a);
+            return Edits.loaded(l, bp, bp, () -> {
+               Container c = containerAt(l, bp);
+               if (slot < 0 || slot >= c.getContainerSize()) {
+                  throw new IllegalArgumentException("Slot must be 0-" + (c.getContainerSize() - 1));
+               }
+               return Edits.tracked(l, "set_inventory_slot " + slot + " at " + xyz(bp), List.of(bp), () -> {
+                  c.setItem(slot, stack);
+                  c.setChanged();
+                  return "Set slot " + slot + " of " + blockId(l.getBlockState(bp)) + " at " + xyz(bp) + " to " + what;
+               });
+            });
+         }
       );
    }
 

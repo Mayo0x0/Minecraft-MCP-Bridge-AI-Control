@@ -22,6 +22,7 @@ import net.minecraft.server.MinecraftServer;
 
 public final class McpHttpServer {
    private static final Gson GSON = new Gson();
+   static final String VERSION = "1.1.0";
    private HttpServer http;
 
    public void start() throws IOException {
@@ -138,7 +139,7 @@ public final class McpHttpServer {
             send(ex, 200, "application/json; charset=utf-8", GSON.toJson(out));
          }
       } catch (Throwable t) {
-         McpBridgeMod.LOG.warn("Erreur HTTP MCP", t);
+         McpBridgeMod.LOG.warn("MCP HTTP error", t);
          send(ex, 500, "text/plain; charset=utf-8", "Internal error");
       }
    }
@@ -165,11 +166,11 @@ public final class McpHttpServer {
                res.add("capabilities", caps);
                JsonObject info = new JsonObject();
                info.addProperty("name", "minecraft-mcp-bridge");
-               info.addProperty("version", "1.0.0");
+               info.addProperty("version", VERSION);
                res.add("serverInfo", info);
                res.addProperty(
                   "instructions",
-                  "Tu contrôles un monde Minecraft (Java 26.2). Utilise get_server_status/list_players pour voir, puis les outils d'action. run_command exécute n'importe quelle commande Minecraft (sans le /)."
+                  "You control a Minecraft Java world (version: see get_server_status). Use get_server_status/list_players to look around, get_heightmap and read_region to see terrain and builds, then the action tools. Chunks are loaded automatically when needed. Block edits via set_block, fill_blocks, place_blocks, place_structure and container slots can be reverted with undo; run_command changes cannot. run_command runs any Minecraft command (without the /)."
                );
                return result(id, res);
             }
@@ -200,10 +201,10 @@ public final class McpHttpServer {
       MinecraftServer mc = McpBridgeMod.SERVER;
       String text;
       if (tool == null) {
-         text = "Outil inconnu: " + name;
+         text = "Unknown tool: " + name;
          isError = true;
       } else if (mc == null) {
-         text = "Aucun monde Minecraft chargé pour l'instant. Ouvre ou rejoins un monde dans le jeu, puis réessaie.";
+         text = "No Minecraft world is loaded on this side. Open a singleplayer world, or connect to the MCP of the server you play on, then try again.";
          isError = true;
       } else {
          CompletableFuture<Object> f = new CompletableFuture<>();
@@ -216,14 +217,15 @@ public final class McpHttpServer {
          });
 
          try {
-            Object o = f.get(20L, TimeUnit.SECONDS);
+            // generous: loading/generating chunks for large edits can take a while
+            Object o = f.get(60L, TimeUnit.SECONDS);
             text = o instanceof JsonElement je ? GSON.toJson(je) : String.valueOf(o);
          } catch (ExecutionException e) {
             Throwable c = e.getCause() != null ? e.getCause() : e;
-            text = "Erreur: " + c.getMessage();
+            text = "Error: " + c.getMessage();
             isError = true;
          } catch (TimeoutException | InterruptedException e) {
-            text = "Erreur: délai dépassé côté serveur Minecraft";
+            text = "Error: timed out waiting for the Minecraft server thread";
             isError = true;
          }
       }

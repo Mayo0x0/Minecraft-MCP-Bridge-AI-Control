@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mcpbridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Minecraft MCP Bridge",
   "description": "Lets Claude (or any MCP-compatible AI) see and control your Minecraft world: players, blocks, entities, commands, chat.",
   "authors": ["Lilyan"],
@@ -13,7 +13,7 @@
   },
   "depends": {
     "fabricloader": ">=0.19.0",
-    "minecraft": [">=26.2 <26.4"],
+    "minecraft": "~26.3",
     "java": ">=25",
     "fabric-api": "*"
   }

@@ -36,15 +36,15 @@ public class McpBridgeMod implements ModInitializer {
       try {
          http = new McpHttpServer();
          http.start();
-         LOG.info("MCP prêt : http://{}:{}/mcp", Config.bind, Config.port);
-         LOG.info("Pour connecter une IA (une seule fois) : {}", connectCommand("claude-desktop"));
+         LOG.info("MCP ready: http://{}:{}/mcp", Config.bind, Config.port);
+         LOG.info("To connect an AI (once): {}", connectCommand("claude-desktop"));
       } catch (Exception e) {
-         LOG.error("Impossible de démarrer le serveur MCP (port {} déjà utilisé ?)", Config.port, e);
+         LOG.error("Could not start the MCP server (port {} already in use?)", Config.port, e);
       }
 
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)server -> {
          SERVER = server;
-         LOG.info("Monde chargé : l'IA peut maintenant agir dessus.");
+         LOG.info("World loaded: the AI can now act on it.");
       });
       ServerLifecycleEvents.SERVER_STOPPING.register((ServerStopping)server -> {
          if (SERVER == server) {
@@ -68,11 +68,11 @@ public class McpBridgeMod implements ModInitializer {
                         ((CommandSourceStack)c.getSource())
                            .sendSuccess(
                               () -> Component.literal(
-                                 "MCP Bridge actif : "
+                                 "MCP Bridge active: "
                                     + url
-                                    + "\nPour connecter une IA (1 seule fois), copie cette commande dans PowerShell :\n"
+                                    + "\nTo connect an AI (once), run this command in PowerShell:\n"
                                     + connectCommand("claude-desktop")
-                                    + "\n(remplace claude-desktop par claude-code, codex, cursor, vscode, windsurf ou gemini ; sans -Ai le script propose un menu)"
+                                    + "\n(replace claude-desktop with claude-code, codex, cursor, vscode, windsurf or gemini; without -Ai the script shows a menu)"
                               ),
                               false
                            );
@@ -100,7 +100,7 @@ public class McpBridgeMod implements ModInitializer {
             }
          }
       } catch (Exception e) {
-         LOG.warn("Impossible de copier le script de connexion : {}", e.toString());
+         LOG.warn("Could not copy the connection script: {}", e.toString());
          scriptFile = FabricLoader.getInstance().getConfigDir().resolve("mcpbridge").resolve("connect-ai.ps1");
       }
    }

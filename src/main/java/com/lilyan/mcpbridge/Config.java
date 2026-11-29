@@ -57,7 +57,7 @@ public final class Config {
             }
          }
       } catch (Exception e) {
-         McpBridgeMod.LOG.warn("Config illisible, valeurs par défaut: {}", e.toString());
+         McpBridgeMod.LOG.warn("Unreadable config, using defaults: {}", e.toString());
       }
 
       if (token == null || token.length() < 16) {
@@ -82,7 +82,7 @@ public final class Config {
          Files.createDirectories(file.getParent());
          Files.writeString(file, GSON.toJson(o));
       } catch (Exception e) {
-         McpBridgeMod.LOG.warn("Impossible d'écrire la config: {}", e.toString());
+         McpBridgeMod.LOG.warn("Could not write the config: {}", e.toString());
       }
    }
 }
