@@ -23,6 +23,7 @@ Benötigt `build-tools\jdk-25.*` (Temurin JDK 25) und eine UltimMC-Installation 
 | *(automatisch)* | Nicht geladene Chunks werden für jedes Tool vorübergehend geladen und danach wieder freigegeben. |
 | `save_structure`, `place_structure`, `list_structures` | Vanilla-Strukturdateien (`.nbt`) speichern und platzieren, auch gedreht oder gespiegelt. Gespeichert wird unter `<Welt>/generated/<namespace>/structures/`. |
 | `get_container`, `set_inventory_slot` | Inhalt von Truhen und anderen Containern lesen, einzelne Slots in Containern oder Spieler-Inventaren setzen. |
+| `get_events` | Ereignisprotokoll seit einem Cursor: `join`, `leave`, `chat`, `death` (Spieler und benannte Mobs), `block_break` (durch Spieler), `dimension_change`. Der zurückgegebene Wert `next` wird beim nächsten Aufruf als `since` übergeben. Gespeichert werden die letzten 1000 Ereignisse im Arbeitsspeicher. `missed` zeigt an, dass ältere Ereignisse schon herausgefallen sind. Filter: `types` (z. B. `chat,death`). |
 
 ### HTTPS
 
@@ -63,3 +64,4 @@ Alle Tests in einer Einzelspielerwelt im Kreativmodus, an einem freien Platz:
 11. `set_gamemode` auf den aktuellen Modus → Meldung „already in … mode“.
 12. HTTPS: In `mcpbridge.json` `"https": true` setzen und Minecraft starten → im Log steht `MCP ready: https://…`, und `mcpbridge-cert.pem` existiert. Danach `connect-ai.ps1 -Ai claude-code -GameDir …` ausführen → Meldung „Minecraft responds“. Claude Code neu starten und ein Tool aufrufen.
 13. HTTP-Anfrage an den HTTPS-Port (`curl http://127.0.0.1:25876/mcp`) → schlägt fehl. Es gibt keinen Rückfall auf unverschlüsseltes HTTP.
+14. Ereignisse: etwas in den Chat schreiben, einen Block abbauen, in den Nether gehen und sterben. Danach `get_events` → `chat`, `block_break`, `dimension_change` und `death` mit Positionen. Ein zweiter Aufruf mit `since` = `next` liefert eine leere Liste. `types: "chat"` liefert nur Chat. Selbsttest ohne Minecraft: `tools/EventsSelfTest.java`.

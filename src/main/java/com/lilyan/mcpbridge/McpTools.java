@@ -5,6 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -421,6 +423,30 @@ public final class McpTools {
             List<String> all = new ArrayList<>(McpBridgeMod.CHAT);
             List<String> sub = all.subList(Math.max(0, all.size() - n), all.size());
             return sub.isEmpty() ? "(no messages)" : String.join("\n", sub);
+         }
+      );
+      reg(
+         "get_events",
+         "Game events since a cursor: join, leave, chat, death (players and named mobs), block_break (by players), dimension_change. Pass the returned 'next' as 'since' on the next call to get only new events. 'missed' means older events fell out of the buffer (last "
+            + Events.MAX
+            + " kept, in memory only).",
+         schema(
+            "since|integer|Return events with an id greater than this (default 0 = everything kept)",
+            "types|string|Comma-separated event types to include (default all)",
+            "limit|integer|Max events (default 100, max 500)"
+         ),
+         (s, a) -> {
+            Set<String> types = new HashSet<>();
+            String t = str(a, "types");
+            if (t != null) {
+               for (String x : t.split(",")) {
+                  if (!x.isBlank()) {
+                     types.add(x.trim().toLowerCase(Locale.ROOT));
+                  }
+               }
+            }
+            long since = a.has("since") && !a.get("since").isJsonNull() ? a.get("since").getAsLong() : 0L;
+            return Events.since(since, types, Math.max(1, Math.min(500, intv(a, "limit", 100))));
          }
       );
       reg(
