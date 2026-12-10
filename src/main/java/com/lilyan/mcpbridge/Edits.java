@@ -162,25 +162,30 @@ final class Edits {
          maxZ = Math.max(maxZ, e.pos().getZ());
       }
 
-      // no shape updates while restoring, so two-block parts (doors, beds) are not broken mid-way
-      int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
       int removed = loaded(l, minX, minZ, maxX, maxZ, () -> {
          int n = removeEntities(l, snap); // first, so item frames etc. don't drop as items when their wall changes
-         for (Entry e : snap.entries()) {
-            if (l.getBlockEntity(e.pos()) instanceof Clearable c) {
-               c.clearContent(); // restoring must not drop the current contents as items
-            }
-            l.setBlock(e.pos(), e.state(), flags);
-            if (e.blockEntity() != null) {
-               BlockEntity be = BlockEntity.loadStatic(e.pos(), e.state(), e.blockEntity(), l.registryAccess());
-               if (be != null) {
-                  l.setBlockEntity(be);
-               }
-            }
-         }
+         write(l, snap.entries());
          return n;
       });
       return snap.label() + " (" + snap.entries().size() + " blocks restored" + (snap.entities().isEmpty() ? "" : ", " + removed + " entities removed") + ")";
+   }
+
+   /** Writes block states and block entities back exactly as given. Chunks must be loaded. */
+   static void write(ServerLevel l, List<Entry> entries) {
+      // no shape updates while restoring, so two-block parts (doors, beds) are not broken mid-way
+      int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
+      for (Entry e : entries) {
+         if (l.getBlockEntity(e.pos()) instanceof Clearable c) {
+            c.clearContent(); // restoring must not drop the current contents as items
+         }
+         l.setBlock(e.pos(), e.state(), flags);
+         if (e.blockEntity() != null) {
+            BlockEntity be = BlockEntity.loadStatic(e.pos(), e.state(), e.blockEntity(), l.registryAccess());
+            if (be != null) {
+               l.setBlockEntity(be);
+            }
+         }
+      }
    }
 
    /** Removes the entities an edit added, as far as they still exist and are loaded. */

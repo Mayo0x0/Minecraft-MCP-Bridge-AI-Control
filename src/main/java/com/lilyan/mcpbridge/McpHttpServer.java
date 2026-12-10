@@ -180,7 +180,7 @@ public final class McpHttpServer {
                res.add("serverInfo", info);
                res.addProperty(
                   "instructions",
-                  "You control a Minecraft Java world (version: see get_server_status). Use get_server_status/list_players to look around, get_heightmap and read_region to see terrain and builds, then the action tools. get_events tells you what happened in the game since your last call (pass the returned 'next' as 'since'). Chunks are loaded automatically when needed. Block edits via set_block, fill_blocks, place_blocks, place_structure and container slots can be reverted with undo; run_command changes cannot. run_command runs any Minecraft command (without the /). list_registry shows which blocks, items, entities, mods and commands exist, including modded ones."
+                  "You control a Minecraft Java world (version: see get_server_status). Use get_server_status/list_players to look around, get_heightmap and read_region to see terrain and builds, then the action tools. get_events tells you what happened in the game since your last call (pass the returned 'next' as 'since'). Chunks are loaded automatically when needed. Block edits via set_block, fill_blocks, place_blocks, place_structure and container slots can be reverted with undo; run_command changes cannot. run_command runs any Minecraft command (without the /). list_registry shows which blocks, items, entities, mods and commands exist, including modded ones. If the Just Enough Backups mod is installed, list_backups and restore_area put back a damaged area from a backup without touching the rest of the world (dry_run first)."
                      + RegistryInfo.instructionsHint()
                );
                return result(id, res);

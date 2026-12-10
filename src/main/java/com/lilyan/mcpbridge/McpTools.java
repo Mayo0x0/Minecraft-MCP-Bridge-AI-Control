@@ -791,6 +791,76 @@ public final class McpTools {
          return arr;
       });
 
+      // ---------- backups (Just Enough Backups mod) ----------
+      reg(
+         "list_backups",
+         "Lists the world backups made by the Just Enough Backups mod, newest first (id, type full/partial/differential, creation time). Use an id with restore_area.",
+         schema(),
+         (s, a) -> Backups.json(Backups.list(s))
+      );
+      reg(
+         "restore_area",
+         "Restores part of the world from a Just Enough Backups backup without a restart: compares the box with the backup and puts back only the blocks that differ (including chest contents and other block entities). "
+            + "Entities (animals, item frames, armor stands) are not restored. Everything in the box that changed since the backup is reset, also wanted changes. "
+            + "First call with dry_run true and tell the user how many blocks would change; then run it. Recorded for undo. Max "
+            + Backups.MAX_VOLUME + " blocks volume, " + Edits.MAX_CHUNKS + " chunks and " + Edits.MAX_BLOCKS + " changed blocks.",
+         schema(
+            "*x1|integer|X1",
+            "*y1|integer|Y1",
+            "*z1|integer|Z1",
+            "*x2|integer|X2",
+            "*y2|integer|Y2",
+            "*z2|integer|Z2",
+            "backup|string|Backup id from list_backups (default: the newest)",
+            "dry_run|boolean|Only count what would change (default false)",
+            "dimension|string|Dimension (optional)"
+         ),
+         (s, a) -> {
+            ServerLevel l = level(s, a);
+            int x1 = ix(a, "x1"), y1 = ix(a, "y1"), z1 = ix(a, "z1"), x2 = ix(a, "x2"), y2 = ix(a, "y2"), z2 = ix(a, "z2");
+            long vol = (long)(Math.abs(x2 - x1) + 1) * (Math.abs(y2 - y1) + 1) * (Math.abs(z2 - z1) + 1);
+            if (vol > Backups.MAX_VOLUME) {
+               throw new IllegalArgumentException("Area has " + vol + " blocks, max " + Backups.MAX_VOLUME);
+            }
+            List<Backups.Backup> all = Backups.list(s);
+            Backups.Backup b = Backups.find(all, str(a, "backup"));
+            List<Backups.Backup> chain = Backups.chain(all, b);
+            boolean dry = bool(a, "dry_run", false);
+            Map<String, Integer> skipped = new TreeMap<>();
+            return Edits.loaded(l, x1, z1, x2, z2, () -> {
+               List<Edits.Entry> diff;
+               try {
+                  diff = Backups.diff(l, chain, x1, y1, z1, x2, y2, z2, skipped);
+               } catch (java.io.IOException e) {
+                  throw new java.io.UncheckedIOException("Reading backup " + b.id() + " failed: " + e.getMessage(), e);
+               }
+               JsonObject o = new JsonObject();
+               o.addProperty("backup", b.id());
+               o.addProperty("backup_created", b.createdAt());
+               o.addProperty("blocks_differing", diff.size());
+               o.add("blocks_to_restore", Backups.summary(diff));
+               if (!skipped.isEmpty()) {
+                  JsonObject sk = new JsonObject();
+                  skipped.forEach(sk::addProperty);
+                  o.add("skipped", sk);
+               }
+               if (dry || diff.isEmpty()) {
+                  o.addProperty("result", diff.isEmpty() ? "Nothing to restore, the area matches the backup." : "Dry run, nothing changed.");
+                  return o;
+               }
+               if (diff.size() > Edits.MAX_BLOCKS) {
+                  throw new IllegalArgumentException(diff.size() + " blocks differ, max " + Edits.MAX_BLOCKS + ". Restore a smaller area.");
+               }
+               List<BlockPos> positions = diff.stream().map(Edits.Entry::pos).toList();
+               o.addProperty("result", Edits.tracked(l, "restore_area from backup " + b.id(), positions, () -> {
+                  Edits.write(l, diff);
+                  return "Restored " + diff.size() + " blocks from backup " + b.id();
+               }));
+               return o;
+            });
+         }
+      );
+
       // ---------- terrain / region reading ----------
       reg(
          "get_heightmap",
