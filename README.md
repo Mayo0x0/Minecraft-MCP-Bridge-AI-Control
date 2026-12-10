@@ -1,4 +1,4 @@
-# MCP Bridge für Minecraft 26.3 (Version 1.1.0)
+# MCP Bridge für Minecraft 26.3 (Version 1.2.0)
 
 Fabric-Mod, über den eine KI (Claude, Codex, …) per MCP eine Minecraft-Welt sehen und steuern kann.
 Basis ist [MCP Bridge: AI Control](https://www.curseforge.com/minecraft/mc-mods/mcp-bridge-ai-control) 1.0.0 von Lilyan (MIT). Der Mod wurde dekompiliert, auf 26.3 portiert und erweitert.
@@ -6,13 +6,13 @@ Basis ist [MCP Bridge: AI Control](https://www.curseforge.com/minecraft/mc-mods/
 ## Bauen
 
 ```powershell
-.\build.ps1    # -> build\minecraftmcp-1.1.0.jar
+.\build.ps1    # -> build\minecraftmcp-1.2.0.jar
 .\check.ps1    # prüft, dass alle Minecraft-Aufrufe in 26.3 existieren
 ```
 
 Benötigt `build-tools\jdk-25.*` (Temurin JDK 25) und eine UltimMC-Installation mit 26.3 (Pfade siehe Parameter in `build.ps1`).
 
-## Neu in 1.1.0
+## Neu seit 1.0.0
 
 | Tool | Funktion |
 |---|---|
