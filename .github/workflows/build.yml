@@ -52,4 +52,9 @@ jobs:
           if [ "${tag#v}" != "${{ steps.build.outputs.version }}" ]; then
             echo "Tag $tag does not match fabric.mod.json version ${{ steps.build.outputs.version }}"; exit 1
           fi
-          gh release create "$tag" "${{ steps.jar.outputs.name }}" --title "MCP Bridge ${tag#v} for Minecraft 26.3" --generate-notes
+          # a re-pushed tag must not fail: replace the jar of the existing release
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${{ steps.jar.outputs.name }}" --clobber
+          else
+            gh release create "$tag" "${{ steps.jar.outputs.name }}" --title "MCP Bridge ${tag#v} for Minecraft 26.3" --generate-notes
+          fi
