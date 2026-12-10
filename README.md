@@ -7,6 +7,78 @@ It is based on [MCP Bridge: AI Control](https://www.curseforge.com/minecraft/mc-
 
 Get the jar from [Releases](../../releases) and put it into the `mods` folder together with Fabric API.
 
+## Setup
+
+### 1. Start Minecraft once
+
+Install the jar (client for singleplayer, or a dedicated server) and start the game or server once. The mod then creates:
+
+- `config/mcpbridge.json`: settings, including a random access `token`
+- `config/mcpbridge/connect-ai.ps1`: a script that connects your AI
+
+The log shows `MCP ready: http://127.0.0.1:25876/mcp`. In game, `/mcp` (operators only) prints the address and the connect command.
+
+### 2. Connect Claude Code (same PC as Minecraft)
+
+Run the script once in PowerShell; `-GameDir` is the Minecraft folder that contains `config` (for the default launcher it can be left out):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "<game dir>\config\mcpbridge\connect-ai.ps1" -Ai claude-code -GameDir "<game dir>"
+```
+
+It reads the token, adds an MCP server named `minecraft` with `claude mcp add` and checks that Minecraft responds. Restart Claude Code, then ask e.g. "Which players are online?".
+
+Other AIs work the same way: `-Ai claude-desktop`, `codex`, `cursor`, `vscode`, `windsurf` or `gemini`. Without `-Ai` the script shows a menu; `-Remove` removes the connection again.
+
+### 3. Connect to a remote server
+
+The script assumes Minecraft runs on the same PC. For a server elsewhere:
+
+1. In the server's `config/mcpbridge.json` set `"bind": "0.0.0.0"`, enable HTTPS (see [HTTPS](#https), put the server's public IP or hostname into `tlsNames`) and restart. Open the port (default `25876`, TCP) in the server's firewall.
+2. Copy `config/mcpbridge/mcpbridge-cert.pem` from the server to your PC, e.g. to `C:\mcpbridge\mcpbridge-cert.pem`, and let Node-based clients trust it (then restart the AI app):
+   ```powershell
+   setx NODE_EXTRA_CA_CERTS "C:\mcpbridge\mcpbridge-cert.pem"
+   ```
+3. Add the server with the `token` from the server's `mcpbridge.json`:
+
+   **Claude Code**
+   ```powershell
+   claude mcp add --transport http --scope user minecraft https://<server>:25876/mcp --header "Authorization: Bearer <token>"
+   ```
+
+   **Claude Desktop** (`%APPDATA%\Claude\claude_desktop_config.json`, needs Node.js)
+   ```json
+   {
+     "mcpServers": {
+       "minecraft": {
+         "command": "npx",
+         "args": ["-y", "mcp-remote", "https://<server>:25876/mcp", "--header", "Authorization:${MCP_AUTH}"],
+         "env": {
+           "MCP_AUTH": "Bearer <token>",
+           "NODE_EXTRA_CA_CERTS": "C:\\mcpbridge\\mcpbridge-cert.pem"
+         }
+       }
+     }
+   }
+   ```
+
+Without HTTPS the token travels unencrypted, so only use plain HTTP on `127.0.0.1` or a trusted LAN.
+
+### Settings (`config/mcpbridge.json`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `port` | `25876` | TCP port of the MCP server |
+| `bind` | `127.0.0.1` | Address to listen on; `0.0.0.0` for access from other machines |
+| `token` | random | Access token; clients send it as `Authorization: Bearer <token>`. Keep it secret |
+| `allowCommands` | `true` | Allow `run_command` |
+| `blockedCommands` | `stop`, `op`, `deop`, `ban`, … | Commands `run_command` refuses |
+| `https` | `false` | Serve HTTPS with a self-signed certificate |
+| `tlsNames` | `[]` | Extra IPs/hostnames for the certificate |
+| `tlsPassword` | random | Keystore password (generated) |
+
+Restart Minecraft after changing the file.
+
 ## Building
 
 ```powershell
