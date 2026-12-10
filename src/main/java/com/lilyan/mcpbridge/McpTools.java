@@ -801,8 +801,9 @@ public final class McpTools {
       reg(
          "restore_area",
          "Restores part of the world from a Just Enough Backups backup without a restart: compares the box with the backup and puts back only the blocks that differ (including chest contents and other block entities). "
-            + "Entities (animals, item frames, armor stands) are not restored. Everything in the box that changed since the backup is reset, also wanted changes. "
-            + "First call with dry_run true and tell the user how many blocks would change; then run it. Recorded for undo. Max "
+            + "Also respawns entities (animals, item frames, armor stands, ...) that were in the box in the backup and no longer exist; entities that still exist are left alone. "
+            + "Everything in the box that changed since the backup is reset, also wanted changes. "
+            + "First call with dry_run true and tell the user how many blocks and entities would change; then run it. Recorded for undo (undo also removes the respawned entities). Max "
             + Backups.MAX_VOLUME + " blocks volume, " + Edits.MAX_CHUNKS + " chunks and " + Edits.MAX_BLOCKS + " changed blocks.",
          schema(
             "*x1|integer|X1",
@@ -813,11 +814,13 @@ public final class McpTools {
             "*z2|integer|Z2",
             "backup|string|Backup id from list_backups (default: the newest)",
             "dry_run|boolean|Only count what would change (default false)",
+            "entities|boolean|Also respawn missing entities (default true)",
             "dimension|string|Dimension (optional)"
          ),
          (s, a) -> {
             ServerLevel l = level(s, a);
             int x1 = ix(a, "x1"), y1 = ix(a, "y1"), z1 = ix(a, "z1"), x2 = ix(a, "x2"), y2 = ix(a, "y2"), z2 = ix(a, "z2");
+            boolean withEntities = bool(a, "entities", true);
             long vol = (long)(Math.abs(x2 - x1) + 1) * (Math.abs(y2 - y1) + 1) * (Math.abs(z2 - z1) + 1);
             if (vol > Backups.MAX_VOLUME) {
                throw new IllegalArgumentException("Area has " + vol + " blocks, max " + Backups.MAX_VOLUME);
@@ -829,8 +832,10 @@ public final class McpTools {
             Map<String, Integer> skipped = new TreeMap<>();
             return Edits.loaded(l, x1, z1, x2, z2, () -> {
                List<Edits.Entry> diff;
+               List<net.minecraft.nbt.CompoundTag> missing;
                try {
                   diff = Backups.diff(l, chain, x1, y1, z1, x2, y2, z2, skipped);
+                  missing = withEntities ? Backups.missingEntities(l, chain, x1, y1, z1, x2, y2, z2, skipped) : List.of();
                } catch (java.io.IOException e) {
                   throw new java.io.UncheckedIOException("Reading backup " + b.id() + " failed: " + e.getMessage(), e);
                }
@@ -839,22 +844,28 @@ public final class McpTools {
                o.addProperty("backup_created", b.createdAt());
                o.addProperty("blocks_differing", diff.size());
                o.add("blocks_to_restore", Backups.summary(diff));
+               o.addProperty("entities_missing", missing.size());
+               if (!missing.isEmpty()) {
+                  o.add("entities_to_respawn", Backups.entitySummary(missing));
+               }
                if (!skipped.isEmpty()) {
                   JsonObject sk = new JsonObject();
                   skipped.forEach(sk::addProperty);
                   o.add("skipped", sk);
                }
-               if (dry || diff.isEmpty()) {
-                  o.addProperty("result", diff.isEmpty() ? "Nothing to restore, the area matches the backup." : "Dry run, nothing changed.");
+               if (dry || diff.isEmpty() && missing.isEmpty()) {
+                  o.addProperty("result", diff.isEmpty() && missing.isEmpty() ? "Nothing to restore, the area matches the backup." : "Dry run, nothing changed.");
                   return o;
                }
                if (diff.size() > Edits.MAX_BLOCKS) {
                   throw new IllegalArgumentException(diff.size() + " blocks differ, max " + Edits.MAX_BLOCKS + ". Restore a smaller area.");
                }
                List<BlockPos> positions = diff.stream().map(Edits.Entry::pos).toList();
-               o.addProperty("result", Edits.tracked(l, "restore_area from backup " + b.id(), positions, () -> {
-                  Edits.write(l, diff);
-                  return "Restored " + diff.size() + " blocks from backup " + b.id();
+               AABB entityBox = new AABB(Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2), Math.max(x1, x2) + 1, Math.max(y1, y2) + 1, Math.max(z1, z2) + 1).inflate(1);
+               o.addProperty("result", Edits.tracked(l, "restore_area from backup " + b.id(), positions, entityBox, () -> {
+                  Edits.write(l, diff); // blocks first, so item frames find their wall
+                  int spawned = Backups.spawn(l, missing);
+                  return "Restored " + diff.size() + " blocks and respawned " + spawned + " of " + missing.size() + " entities from backup " + b.id();
                }));
                return o;
             });

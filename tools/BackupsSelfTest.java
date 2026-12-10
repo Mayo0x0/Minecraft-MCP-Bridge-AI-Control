@@ -68,6 +68,42 @@ public class BackupsSelfTest {
       check(chunks > 0, chunks + " full chunks read");
       check(bedrockColumns == chunks * 256, "bottom layer is all bedrock (" + bedrockColumns + "/" + chunks * 256 + ")");
       check(seen.size() > 10, sections + " sections decoded, " + seen.size() + " distinct block states");
+
+      // entity files: what Backups.missingEntities reads (Entities list with id, Pos and a 4-int UUID)
+      Path entityDir = DimensionType.getStorageFolder(Level.OVERWORLD, world).resolve("entities");
+      int entities = 0, valid = 0;
+      java.util.Set<java.util.UUID> uuids = new java.util.HashSet<>();
+      try (var files = Files.list(entityDir)) {
+         for (Path mca : files.filter(p -> p.toString().endsWith(".mca")).toList()) {
+            int rx = Integer.parseInt(mca.getFileName().toString().split("\\.")[1]);
+            int rz = Integer.parseInt(mca.getFileName().toString().split("\\.")[2]);
+            try (RegionFile rf = new RegionFile(new RegionStorageInfo("test", Level.OVERWORLD, "entities"), mca, entityDir, false)) {
+               for (int cx = 0; cx < 32; cx++) {
+                  for (int cz = 0; cz < 32; cz++) {
+                     CompoundTag chunk;
+                     try (DataInputStream in = rf.getChunkDataInputStream(new ChunkPos((rx << 5) + cx, (rz << 5) + cz))) {
+                        if (in == null) continue;
+                        chunk = NbtIo.read(in);
+                     }
+                     ListTag list = chunk.getListOrEmpty("Entities");
+                     for (int i = 0; i < list.size(); i++) {
+                        CompoundTag e = list.getCompoundOrEmpty(i);
+                        entities++;
+                        int[] uuid = e.getIntArray("UUID").orElse(new int[0]);
+                        double x = e.getListOrEmpty("Pos").getDoubleOr(0, Double.NaN);
+                        if (!e.getStringOr("id", "").isEmpty() && uuid.length == 4 && !Double.isNaN(x)) {
+                           valid++;
+                           uuids.add(net.minecraft.core.UUIDUtil.uuidFromIntArray(uuid));
+                        }
+                     }
+                  }
+               }
+            }
+         }
+      }
+      check(entities > 0, entities + " saved entities found");
+      check(valid == entities, "every entity has id, Pos and UUID (" + valid + "/" + entities + ")");
+      check(uuids.size() == valid, "UUIDs are unique");
       System.out.println("ALL BACKUP CHECKS PASSED");
    }
 

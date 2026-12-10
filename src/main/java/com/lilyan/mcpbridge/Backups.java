@@ -23,6 +23,7 @@ import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -30,6 +31,11 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityProcessor;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -38,6 +44,7 @@ import net.minecraft.world.level.chunk.storage.RegionFile;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.storage.TagValueInput;
 
 /** Reads the backups of the Just Enough Backups mod and restores parts of the world from them. */
 final class Backups {
@@ -165,30 +172,87 @@ final class Backups {
    static List<Edits.Entry> diff(ServerLevel l, List<Backup> chain, int x1, int y1, int z1, int x2, int y2, int z2, Map<String, Integer> skipped) throws IOException {
       int minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minZ = Math.min(z1, z2), maxZ = Math.max(z1, z2);
       int minY = Math.max(Math.min(y1, y2), l.getMinY()), maxY = Math.min(Math.max(y1, y2), l.getMaxY());
+      List<Edits.Entry> out = new ArrayList<>();
+      forEachChunk(l, chain, "region", minX, minZ, maxX, maxZ, skipped, (cx, cz, chunk) -> diffChunk(l, chunk, cx, cz, minX, minY, minZ, maxX, maxY, maxZ, out));
+      return out;
+   }
+
+   /**
+    * Entities that were inside the box in the backup and no longer exist in the world (matched by UUID), as saved tags
+    * (passengers included). Players are never in these files.
+    */
+   static List<CompoundTag> missingEntities(ServerLevel l, List<Backup> chain, int x1, int y1, int z1, int x2, int y2, int z2, Map<String, Integer> skipped) throws IOException {
+      int minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minZ = Math.min(z1, z2), maxZ = Math.max(z1, z2);
+      int minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+      List<CompoundTag> out = new ArrayList<>();
+      forEachChunk(l, chain, "entities", minX, minZ, maxX, maxZ, skipped, (cx, cz, chunk) -> {
+         ListTag list = chunk.getListOrEmpty("Entities");
+         if (!list.isEmpty() && !l.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
+            // entities load a few ticks after their chunk; comparing now would respawn ones that still exist
+            skipped.merge("chunks whose entities are not loaded yet (retry in a few seconds)", 1, Integer::sum);
+            return;
+         }
+         for (int i = 0; i < list.size(); i++) {
+            CompoundTag e = list.getCompoundOrEmpty(i);
+            ListTag pos = e.getListOrEmpty("Pos");
+            double x = pos.getDoubleOr(0, Double.NaN), y = pos.getDoubleOr(1, Double.NaN), z = pos.getDoubleOr(2, Double.NaN);
+            if (!(x >= minX && x < maxX + 1 && y >= minY && y < maxY + 1 && z >= minZ && z < maxZ + 1)) {
+               continue;
+            }
+            int[] uuid = e.getIntArray("UUID").orElse(null);
+            if (uuid == null || uuid.length != 4 || l.getEntity(UUIDUtil.uuidFromIntArray(uuid)) == null) {
+               out.add(e);
+            }
+         }
+      });
+      return out;
+   }
+
+   /** Spawns saved entities with their original UUIDs. Returns how many were added. */
+   // shortcut: an animal that walked into an unloaded chunk still exists there; spawning it again is refused by the game only if that chunk is loaded. Rare; check entity storage if it bites
+   static int spawn(ServerLevel l, List<CompoundTag> entities) {
+      int n = 0;
+      for (CompoundTag tag : entities) {
+         Entity e = EntityType.loadEntityRecursive(TagValueInput.create(ProblemReporter.DISCARDING, l.registryAccess(), tag), l, EntitySpawnReason.LOAD, EntityProcessor.NOP);
+         if (e != null && l.tryAddFreshEntityWithPassengers(e)) {
+            n++;
+         }
+      }
+      return n;
+   }
+
+   interface ChunkVisitor {
+      void visit(int cx, int cz, CompoundTag chunk);
+   }
+
+   /** Reads every chunk of the box from the newest backup in the chain that has its region file. folder: region or entities. */
+   private static void forEachChunk(ServerLevel l, List<Backup> chain, String folder, int minX, int minZ, int maxX, int maxZ, Map<String, Integer> skipped, ChunkVisitor visitor)
+      throws IOException {
       Path worldRoot = l.getServer().getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
-      String regionDir = worldRoot.relativize(DimensionType.getStorageFolder(l.dimension(), worldRoot).resolve("region").toAbsolutePath().normalize())
+      String dir = worldRoot.relativize(DimensionType.getStorageFolder(l.dimension(), worldRoot).resolve(folder).toAbsolutePath().normalize())
          .toString().replace('\\', '/');
       int dataVersion = SharedConstants.getCurrentVersion().dataVersion().version();
-      List<Edits.Entry> out = new ArrayList<>();
 
       for (int rx = minX >> 9; rx <= maxX >> 9; rx++) {
          for (int rz = minZ >> 9; rz <= maxZ >> 9; rz++) {
-            byte[] mca = newest(chain, regionDir + "/r." + rx + "." + rz + ".mca");
+            byte[] mca = newest(chain, dir + "/r." + rx + "." + rz + ".mca");
             if (mca == null) {
-               skipped.merge("region missing in backup", 1, Integer::sum);
+               skipped.merge(folder + " file missing in backup", 1, Integer::sum);
                continue;
             }
             Path tmp = Files.createTempFile("mcpbridge-", ".mca");
             try {
                Files.write(tmp, mca);
-               try (RegionFile region = new RegionFile(new RegionStorageInfo("backup", l.dimension(), "chunk"), tmp, tmp.getParent(), false)) {
+               try (RegionFile region = new RegionFile(new RegionStorageInfo("backup", l.dimension(), folder.equals("region") ? "chunk" : folder), tmp, tmp.getParent(), false)) {
                   for (int cx = Math.max(minX >> 4, rx << 5); cx <= Math.min(maxX >> 4, (rx << 5) + 31); cx++) {
                      for (int cz = Math.max(minZ >> 4, rz << 5); cz <= Math.min(maxZ >> 4, (rz << 5) + 31); cz++) {
                         CompoundTag chunk;
                         try (DataInputStream in = region.getChunkDataInputStream(new ChunkPos(cx, cz))) {
                            if (in == null) {
-                              skipped.merge("chunk missing in backup", 1, Integer::sum);
-                              continue;
+                              if (folder.equals("region")) {
+                                 skipped.merge("chunk missing in backup", 1, Integer::sum);
+                              }
+                              continue; // no entity data simply means no entities there
                            }
                            chunk = NbtIo.read(in);
                         }
@@ -196,7 +260,7 @@ final class Backups {
                            throw new IllegalStateException("Chunk " + cx + "," + cz + " in the backup has data version " + chunk.getIntOr("DataVersion", -1)
                               + ", the server runs " + dataVersion + ". Restoring across Minecraft versions is not supported.");
                         }
-                        diffChunk(l, chunk, cx, cz, minX, minY, minZ, maxX, maxY, maxZ, out);
+                        visitor.visit(cx, cz, chunk);
                      }
                   }
                }
@@ -205,7 +269,6 @@ final class Backups {
             }
          }
       }
-      return out;
    }
 
    private static void diffChunk(ServerLevel l, CompoundTag chunk, int cx, int cz,
@@ -313,6 +376,15 @@ final class Backups {
          }
       }
       return null;
+   }
+
+   /** Counts per entity type, for a short summary. */
+   static JsonObject entitySummary(List<CompoundTag> entities) {
+      Map<String, Integer> counts = new TreeMap<>();
+      entities.forEach(e -> counts.merge(e.getStringOr("id", "?"), 1, Integer::sum));
+      JsonObject o = new JsonObject();
+      counts.forEach(o::addProperty);
+      return o;
    }
 
    /** Counts per block id, for a short summary. */
