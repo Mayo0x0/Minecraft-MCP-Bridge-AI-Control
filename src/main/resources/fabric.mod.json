@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mcpbridge",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "name": "Minecraft MCP Bridge",
   "description": "Lets Claude (or any MCP-compatible AI) see and control your Minecraft world: players, blocks, entities, commands, chat.",
   "authors": ["Lilyan"],

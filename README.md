@@ -1,4 +1,4 @@
-# MCP Bridge for Minecraft 26.3 (version 1.2.0)
+# MCP Bridge for Minecraft 26.3 (version 1.3.0)
 
 A Fabric mod that lets an AI (Claude, Codex, …) see and control a Minecraft world over MCP.
 It is based on [MCP Bridge: AI Control](https://www.curseforge.com/minecraft/mc-mods/mcp-bridge-ai-control) 1.0.0 by Lilyan (MIT). The mod was decompiled, ported to 26.3 and extended.
@@ -82,17 +82,17 @@ Restart Minecraft after changing the file.
 ## Building
 
 ```powershell
-.\build.ps1    # -> build\minecraftmcp-1.2.0.jar
+.\build.ps1    # -> build\minecraftmcp-1.3.0.jar
 .\check.ps1    # checks that every Minecraft call exists in 26.3
 ```
 
 Requires `build-tools\jdk-25.*` (Temurin JDK 25) and an UltimMC install with 26.3 (paths: see the parameters in `build.ps1`).
 
-Without a Minecraft install: `python tools/ci_build.py` downloads Minecraft, Fabric Loader and Fabric API itself (only JDK 25 is needed). GitHub Actions does the same on every push. A tag like `v1.2.0` also creates a release with the jar; the tag version must match `fabric.mod.json`:
+Without a Minecraft install: `python tools/ci_build.py` downloads Minecraft, Fabric Loader and Fabric API itself (only JDK 25 is needed). GitHub Actions does the same on every push. A tag like `v1.3.0` also creates a release with the jar; the tag version must match `fabric.mod.json`:
 
 ```
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.3.0
+git push origin v1.3.0
 ```
 
 ## New since 1.0.0
