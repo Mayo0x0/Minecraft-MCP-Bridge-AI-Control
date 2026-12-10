@@ -412,9 +412,22 @@ public final class McpTools {
       );
       reg(
          "run_command",
-         "Runs any Minecraft command (without the /) with full permissions and returns its output. E.g. 'time set day', 'summon minecraft:creeper 0 70 0', 'effect give Steve speed 60 2'. as_player = run as this player (for ~ ~ ~ and @s); without it use explicit coordinates. Changes made with run_command are NOT recorded for undo.",
-         schema("*command|string|The command, without the /", "as_player|string|Player who runs it (optional)"),
-         (s, a) -> run(s, req(a, "command"), str(a, "as_player"), true)
+         "Runs any Minecraft command (without the /) with full permissions and returns its output. E.g. 'time set day', 'summon minecraft:creeper 0 70 0', 'effect give Steve speed 60 2'. as_player = run as this player (for ~ ~ ~ and @s); without it use explicit coordinates. Changes made with run_command are NOT recorded for undo. Commands like clone, fill, setblock or place fail with 'not loaded' far from players: then pass load_x1/load_z1/load_x2/load_z2 (block coordinates, max " + Edits.MAX_CHUNKS + " chunks) and the area is loaded while the command runs.",
+         schema(
+            "*command|string|The command, without the /",
+            "as_player|string|Player who runs it (optional)",
+            "load_x1|integer|Load area X1 (optional, all four or none)",
+            "load_z1|integer|Load area Z1",
+            "load_x2|integer|Load area X2",
+            "load_z2|integer|Load area Z2",
+            "dimension|string|Dimension of the load area (optional; the command itself still needs 'execute in' for other dimensions)"
+         ),
+         (s, a) -> {
+            if (!a.has("load_x1")) {
+               return run(s, req(a, "command"), str(a, "as_player"), true);
+            }
+            return Edits.loaded(level(s, a), ix(a, "load_x1"), ix(a, "load_z1"), ix(a, "load_x2"), ix(a, "load_z2"), () -> run(s, req(a, "command"), str(a, "as_player"), true));
+         }
       );
       reg(
          "send_chat",
@@ -743,7 +756,7 @@ public final class McpTools {
          "undo",
          "Reverts the most recent block edits made with set_block, fill_blocks, place_blocks, place_structure or set_inventory_slot on a container (last "
             + Edits.MAX_STEPS
-            + " steps, kept in memory until the server restarts). Does not revert run_command, spawned entities or player inventories.",
+            + " steps, kept in memory until the server restarts). Also removes entities that place_structure added with include_entities. Does not revert run_command, other spawned entities or player inventories.",
          schema("steps|integer|How many edits to revert (default 1, max " + Edits.MAX_STEPS + ")"),
          (s, a) -> {
             int n = Math.max(1, Math.min(Edits.MAX_STEPS, intv(a, "steps", 1)));
@@ -769,6 +782,9 @@ public final class McpTools {
             o.addProperty("edit", snap.label());
             o.addProperty("dimension", snap.dimension().identifier().toString());
             o.addProperty("blocks", snap.entries().size());
+            if (!snap.entities().isEmpty()) {
+               o.addProperty("entities", snap.entities().size());
+            }
             o.addProperty("seconds_ago", (now - snap.time()) / 1000);
             arr.add(o);
          }
@@ -928,7 +944,7 @@ public final class McpTools {
       );
       reg(
          "place_structure",
-         "Places a saved structure (from save_structure, a structure block or a data pack) with its minimum corner at x,y,z. Rotation turns around that corner. Recorded for undo (blocks only, not entities).",
+         "Places a saved structure (from save_structure, a structure block or a data pack) with its minimum corner at x,y,z. Rotation turns around that corner. Recorded for undo, including entities placed with include_entities.",
          schema(
             "*name|string|Structure name, e.g. house or minecraft:igloo/top",
             "*x|integer|X",
@@ -951,7 +967,8 @@ public final class McpTools {
             BoundingBox bb = t.getBoundingBox(settings, at);
             List<BlockPos> box = Edits.box(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ());
             String size = bb.getXSpan() + "x" + bb.getYSpan() + "x" + bb.getZSpan();
-            return Edits.loaded(l, bb.minX(), bb.minZ(), bb.maxX(), bb.maxZ(), () -> Edits.tracked(l, "place_structure " + id + " at " + xyz(at), box, () -> {
+            AABB entityBox = bool(a, "include_entities", false) ? AABB.of(bb).inflate(1) : null;
+            return Edits.loaded(l, bb.minX(), bb.minZ(), bb.maxX(), bb.maxZ(), () -> Edits.tracked(l, "place_structure " + id + " at " + xyz(at), box, entityBox, () -> {
                if (!t.placeInWorld(l, at, at, settings, l.getRandom(), Block.UPDATE_CLIENTS)) {
                   throw new IllegalStateException("Structure " + id + " could not be placed (empty?)");
                }
@@ -961,18 +978,41 @@ public final class McpTools {
       );
       reg(
          "list_structures",
-         "Lists saved structures that can be placed.",
-         schema("include_vanilla|boolean|Also list the built-in minecraft: structures (many, default false)"),
+         "Lists saved structures that can be placed. Mods ship many structures: filter with namespace (e.g. mcp for your own saves) and/or search. The result has total, the structures shown and, when cut off, counts per namespace.",
+         schema(
+            "namespace|string|Only this namespace, e.g. mcp",
+            "search|string|Only names containing this text",
+            "include_vanilla|boolean|Also list the built-in minecraft: structures (many, default false)",
+            "limit|integer|Max names (default 200, max 2000)"
+         ),
          (s, a) -> {
             boolean vanilla = bool(a, "include_vanilla", false);
-            JsonArray arr = new JsonArray();
-            s.getStructureTemplateManager()
+            String ns = str(a, "namespace");
+            String search = str(a, "search");
+            String q = search == null ? null : search.toLowerCase(Locale.ROOT);
+            int limit = Math.max(1, Math.min(2000, intv(a, "limit", 200)));
+            List<String> hits = s.getStructureTemplateManager()
                .listTemplates()
-               .filter(id -> vanilla || !id.getNamespace().equals("minecraft"))
+               .filter(id -> ns != null && !ns.isBlank() ? id.getNamespace().equals(ns) : vanilla || !id.getNamespace().equals("minecraft"))
                .map(Identifier::toString)
+               .filter(n -> q == null || n.contains(q))
                .sorted()
-               .forEach(arr::add);
-            return arr;
+               .toList();
+            JsonObject o = new JsonObject();
+            o.addProperty("total", hits.size());
+            JsonArray arr = new JsonArray();
+            hits.stream().limit(limit).forEach(arr::add);
+            o.add("structures", arr);
+            if (hits.size() > limit) {
+               Map<String, Integer> perNs = new TreeMap<>();
+               for (String n : hits) {
+                  perNs.merge(n.substring(0, n.indexOf(':')), 1, Integer::sum);
+               }
+               JsonObject counts = new JsonObject();
+               perNs.forEach(counts::addProperty);
+               o.add("namespaces", counts);
+            }
+            return o;
          }
       );
 

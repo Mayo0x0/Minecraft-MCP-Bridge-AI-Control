@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -19,6 +22,9 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 
 /** Undo snapshots of block edits and temporary chunk loading. All methods run on the server thread. */
 final class Edits {
@@ -28,7 +34,8 @@ final class Edits {
 
    record Entry(BlockPos pos, BlockState state, CompoundTag blockEntity) {}
 
-   record Snapshot(String label, ResourceKey<Level> dimension, List<Entry> entries, long time) {}
+   /** entities = UUIDs of entities the edit added; undo removes them. */
+   record Snapshot(String label, ResourceKey<Level> dimension, List<Entry> entries, List<UUID> entities, long time) {}
 
    private static final Deque<Snapshot> HISTORY = new ArrayDeque<>();
    private static int storedBlocks;
@@ -78,10 +85,20 @@ final class Edits {
     * Returns the action's message plus how many blocks changed.
     */
    static String tracked(ServerLevel l, String label, List<BlockPos> positions, Supplier<String> action) {
+      return tracked(l, label, positions, null, action);
+   }
+
+   private static Set<UUID> entityIds(ServerLevel l, AABB box) {
+      return l.getEntities((Entity)null, box, e -> !(e instanceof Player)).stream().map(Entity::getUUID).collect(Collectors.toSet());
+   }
+
+   /** Like tracked; when entityBox is set, entities that appear inside it during the edit are removed again on undo. */
+   static String tracked(ServerLevel l, String label, List<BlockPos> positions, AABB entityBox, Supplier<String> action) {
       if (positions.size() > MAX_BLOCKS) {
          return action.get() + "\n(no undo: edit covers more than " + MAX_BLOCKS + " blocks)";
       }
 
+      Set<UUID> entitiesBefore = entityBox == null ? Set.of() : entityIds(l, entityBox);
       List<Entry> before = new ArrayList<>(positions.size());
       for (BlockPos p : positions) {
          before.add(capture(l, p));
@@ -96,16 +113,25 @@ final class Edits {
          }
       }
 
-      if (changed.isEmpty()) {
+      List<UUID> added = new ArrayList<>();
+      if (entityBox != null) {
+         for (UUID id : entityIds(l, entityBox)) {
+            if (!entitiesBefore.contains(id)) {
+               added.add(id);
+            }
+         }
+      }
+
+      if (changed.isEmpty() && added.isEmpty()) {
          return msg + "\n(0 blocks changed)";
       }
 
-      HISTORY.addLast(new Snapshot(label, l.dimension(), changed, System.currentTimeMillis()));
+      HISTORY.addLast(new Snapshot(label, l.dimension(), changed, added, System.currentTimeMillis()));
       storedBlocks += changed.size();
       while (HISTORY.size() > MAX_STEPS || storedBlocks > MAX_BLOCKS && HISTORY.size() > 1) {
          storedBlocks -= HISTORY.pollFirst().entries().size();
       }
-      return msg + "\n(" + changed.size() + " blocks changed, undo available)";
+      return msg + "\n(" + changed.size() + " blocks" + (added.isEmpty() ? "" : " and " + added.size() + " entities") + " changed, undo available)";
    }
 
    static List<Snapshot> history() {
@@ -124,6 +150,10 @@ final class Edits {
          throw new IllegalStateException("Dimension of this edit is gone: " + snap.dimension().identifier());
       }
 
+      if (snap.entries().isEmpty()) {
+         return snap.label() + " (" + removeEntities(l, snap) + " entities removed)";
+      }
+
       int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
       for (Entry e : snap.entries()) {
          minX = Math.min(minX, e.pos().getX());
@@ -134,7 +164,8 @@ final class Edits {
 
       // no shape updates while restoring, so two-block parts (doors, beds) are not broken mid-way
       int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
-      loaded(l, minX, minZ, maxX, maxZ, () -> {
+      int removed = loaded(l, minX, minZ, maxX, maxZ, () -> {
+         int n = removeEntities(l, snap); // first, so item frames etc. don't drop as items when their wall changes
          for (Entry e : snap.entries()) {
             if (l.getBlockEntity(e.pos()) instanceof Clearable c) {
                c.clearContent(); // restoring must not drop the current contents as items
@@ -147,9 +178,23 @@ final class Edits {
                }
             }
          }
-         return null;
+         return n;
       });
-      return snap.label() + " (" + snap.entries().size() + " blocks restored)";
+      return snap.label() + " (" + snap.entries().size() + " blocks restored" + (snap.entities().isEmpty() ? "" : ", " + removed + " entities removed") + ")";
+   }
+
+   /** Removes the entities an edit added, as far as they still exist and are loaded. */
+   // shortcut: entities in chunks nobody is near may not be loaded yet (they load a few ticks after the chunk), those stay; wait-for-entities if that bites
+   private static int removeEntities(ServerLevel l, Snapshot snap) {
+      int n = 0;
+      for (UUID id : snap.entities()) {
+         Entity e = l.getEntity(id);
+         if (e != null) {
+            e.discard();
+            n++;
+         }
+      }
+      return n;
    }
 
    static List<BlockPos> box(int x1, int y1, int z1, int x2, int y2, int z2) {

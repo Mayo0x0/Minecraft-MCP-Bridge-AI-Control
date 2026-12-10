@@ -16,12 +16,14 @@ Benötigt `build-tools\jdk-25.*` (Temurin JDK 25) und eine UltimMC-Installation 
 
 | Tool | Funktion |
 |---|---|
-| `undo`, `undo_history` | Macht die letzten bis zu 20 Änderungen von `set_block`, `fill_blocks`, `place_blocks`, `place_structure` und `set_inventory_slot` (Container) rückgängig. Gespeichert wird im Arbeitsspeicher, bis zu 200.000 Blöcke. Nach einem Neustart ist der Verlauf weg. |
+| `undo`, `undo_history` | Macht die letzten bis zu 20 Änderungen von `set_block`, `fill_blocks`, `place_blocks`, `place_structure` und `set_inventory_slot` (Container) rückgängig. Gespeichert wird im Arbeitsspeicher, bis zu 200.000 Blöcke. Nach einem Neustart ist der Verlauf weg. Entities, die `place_structure` mit `include_entities` gesetzt hat, entfernt `undo` ebenfalls. |
 | `get_block` | Liefert jetzt den vollständigen Blockzustand (z. B. `facing`, `half`) und den Typ der Block-Entity. |
 | `get_heightmap` | Oberflächenhöhe und oberster Block für bis zu 64 × 64 Spalten. |
 | `read_region` | Liest einen Quader von bis zu 8192 Blöcken Schicht für Schicht, mit Palette der Blockzustände. |
 | *(automatisch)* | Nicht geladene Chunks werden für jedes Tool vorübergehend geladen und danach wieder freigegeben. |
 | `save_structure`, `place_structure`, `list_structures` | Vanilla-Strukturdateien (`.nbt`) speichern und platzieren, auch gedreht oder gespiegelt. Gespeichert wird unter `<Welt>/generated/<namespace>/structures/`. |
+| `list_structures` mit `namespace`, `search`, `limit` | Filtert die Liste (Mods bringen oft Tausende Strukturen mit). Bei abgeschnittener Liste kommt die Anzahl pro Namensraum mit. |
+| `run_command` mit `load_x1`/`load_z1`/`load_x2`/`load_z2` | Lädt den Bereich, solange der Befehl läuft. Damit klappen `clone`, `fill`, `setblock` und `place template` auch fern von Spielern, ohne `forceload` von Hand. |
 | `get_container`, `set_inventory_slot` | Inhalt von Truhen und anderen Containern lesen, einzelne Slots in Containern oder Spieler-Inventaren setzen. |
 | `list_registry` | Was es im Spiel gibt, auch aus Mods: Blöcke (mit ihren Zustandswerten wie `facing`), Items, Kreaturen, jede andere Registry (z. B. `enchantment`, `worldgen/biome`), installierte Mods (`mods`) und Kommandos mit Syntax (`commands`). Filter: `namespace` (Mod-ID) und `search` (Wörter in ID oder englischem Namen), Blättern mit `offset`. |
 | *(automatisch)* | Beim Verbinden nennt der Mod der KI alle Mods, die Blöcke, Items oder Kreaturen hinzufügen, mit Beschreibung. Die KI soll deren Blöcke bevorzugen, wenn sie zur Aufgabe passen (z. B. Straßen-Mod beim Bau einer Straße). `get_server_status` zeigt die Namespaces zusätzlich als `content_mod_namespaces`. |
@@ -69,3 +71,6 @@ Alle Tests in einer Einzelspielerwelt im Kreativmodus, an einem freien Platz:
 14. Ereignisse: etwas in den Chat schreiben, einen Block abbauen, in den Nether gehen und sterben. Danach `get_events` → `chat`, `block_break`, `dimension_change` und `death` mit Positionen. Ein zweiter Aufruf mit `since` = `next` liefert eine leere Liste. `types: "chat"` liefert nur Chat. Selbsttest ohne Minecraft: `tools/EventsSelfTest.java`.
 15. `list_registry` mit `block` und `search: "oak stairs"` → `minecraft:oak_stairs` mit `properties` (`facing`, `half`, `shape`, `waterlogged`). `mods` → installierte Inhalts-Mods mit Anzahl Blöcke/Items. `commands` mit `search: "forceload"` → Syntaxzeilen.
 16. Mit einem Inhalts-Mod (z. B. einem Straßen-Mod) installiert: Claude neu verbinden und nur „bau eine Straße“ sagen → Claude nennt den Mod von sich aus und baut mit dessen Blöcken.
+17. `list_structures` mit `namespace: "mcp"` → nur die eigenen Strukturen; ohne Filter und mit `limit: 5` → `total` und `namespaces`.
+18. Eine Struktur mit Rüstungsständer speichern (`include_entities: true`), mit `include_entities: true` platzieren, dann `undo` → Blöcke und Rüstungsständer sind weg, es liegen keine Items herum.
+19. Weit weg von allen Spielern: `run_command` `setblock X Y Z minecraft:gold_block` ohne Ladebereich → „not loaded“; mit `load_x1..load_z2` um die Stelle → klappt. `forceload query` zeigt danach nichts Übriggebliebenes.
