@@ -12,6 +12,13 @@ Basis ist [MCP Bridge: AI Control](https://www.curseforge.com/minecraft/mc-mods/
 
 Benötigt `build-tools\jdk-25.*` (Temurin JDK 25) und eine UltimMC-Installation mit 26.3 (Pfade siehe Parameter in `build.ps1`).
 
+Ohne Minecraft-Installation: `python tools/ci_build.py` lädt Minecraft, Fabric Loader und Fabric API selbst herunter (braucht nur JDK 25). Das macht auch GitHub Actions bei jedem Push. Ein Tag wie `v1.2.0` erzeugt zusätzlich ein Release mit der Jar; die Tag-Version muss zu `fabric.mod.json` passen:
+
+```
+git tag v1.2.0
+git push origin v1.2.0
+```
+
 ## Neu seit 1.0.0
 
 | Tool | Funktion |

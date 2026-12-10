@@ -1,0 +1,55 @@
+# Builds the mod on every push. A tag like v1.2.0 also creates a GitHub release with the jar.
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/cache@v4
+        with:
+          path: build-cache
+          key: deps-${{ hashFiles('tools/ci_build.py') }}
+
+      - name: Build
+        id: build
+        run: python3 tools/ci_build.py
+
+      - name: Name jar like the releases (minecraftmcp-<version>-26.3.jar)
+        id: jar
+        run: |
+          name="minecraftmcp-${{ steps.build.outputs.version }}-26.3.jar"
+          cp "${{ steps.build.outputs.jar }}" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.jar.outputs.name }}
+          path: ${{ steps.jar.outputs.name }}
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ "${tag#v}" != "${{ steps.build.outputs.version }}" ]; then
+            echo "Tag $tag does not match fabric.mod.json version ${{ steps.build.outputs.version }}"; exit 1
+          fi
+          gh release create "$tag" "${{ steps.jar.outputs.name }}" --title "MCP Bridge ${tag#v} for Minecraft 26.3" --generate-notes
