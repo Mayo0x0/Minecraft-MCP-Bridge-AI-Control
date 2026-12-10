@@ -40,7 +40,44 @@ final class Edits {
    private static final Deque<Snapshot> HISTORY = new ArrayDeque<>();
    private static int storedBlocks;
 
+   /** Chunks force-loaded for a while (dimension -> packed chunk -> release tick). */
+   private static final java.util.Map<ResourceKey<Level>, java.util.Map<Long, Integer>> KEPT = new java.util.HashMap<>();
+
    private Edits() {
+   }
+
+   /** Keeps chunks force-loaded for some ticks so their entities get loaded. Chunks forced by someone else are left alone. */
+   static void keepLoaded(ServerLevel l, List<ChunkPos> chunks, int ticks) {
+      java.util.Map<Long, Integer> mine = KEPT.computeIfAbsent(l.dimension(), k -> new java.util.HashMap<>());
+      int until = l.getServer().getTickCount() + ticks;
+      for (ChunkPos c : chunks) {
+         long p = ChunkPos.pack(c.x(), c.z());
+         if (mine.containsKey(p) || !l.getForceLoadedChunks().contains(p)) {
+            l.setChunkForced(c.x(), c.z(), true);
+            mine.put(p, until);
+         }
+      }
+   }
+
+   /** Releases kept chunks whose time is up (all of them when the server stops). */
+   static void releaseExpired(MinecraftServer s, boolean all) {
+      if (KEPT.isEmpty()) {
+         return;
+      }
+      int now = s.getTickCount();
+      KEPT.forEach((dim, mine) -> {
+         ServerLevel l = s.getLevel(dim);
+         mine.entrySet().removeIf(e -> {
+            if (!all && e.getValue() > now) {
+               return false;
+            }
+            if (l != null) {
+               l.setChunkForced(ChunkPos.getX(e.getKey()), ChunkPos.getZ(e.getKey()), false);
+            }
+            return true;
+         });
+      });
+      KEPT.values().removeIf(java.util.Map::isEmpty);
    }
 
    /** Loads (and force-loads) every chunk touching the X/Z box while action runs; chunks forced here are released afterwards. */

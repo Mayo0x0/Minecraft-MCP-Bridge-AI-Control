@@ -54,7 +54,9 @@ public class McpBridgeMod implements ModInitializer {
          Events.clear(); // a new world starts with an empty log; ids keep counting so cursors stay valid
          LOG.info("World loaded: the AI can now act on it.");
       });
+      net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> Edits.releaseExpired(server, false));
       ServerLifecycleEvents.SERVER_STOPPING.register((ServerStopping)server -> {
+         Edits.releaseExpired(server, true); // force-loads are saved with the world; never leave ours behind
          if (SERVER == server) {
             SERVER = null;
          }

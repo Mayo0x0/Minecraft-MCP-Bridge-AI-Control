@@ -181,7 +181,8 @@ final class Backups {
     * Entities that were inside the box in the backup and no longer exist in the world (matched by UUID), as saved tags
     * (passengers included). Players are never in these files.
     */
-   static List<CompoundTag> missingEntities(ServerLevel l, List<Backup> chain, int x1, int y1, int z1, int x2, int y2, int z2, Map<String, Integer> skipped) throws IOException {
+   static List<CompoundTag> missingEntities(ServerLevel l, List<Backup> chain, int x1, int y1, int z1, int x2, int y2, int z2, Map<String, Integer> skipped, List<ChunkPos> pending)
+      throws IOException {
       int minX = Math.min(x1, x2), maxX = Math.max(x1, x2), minZ = Math.min(z1, z2), maxZ = Math.max(z1, z2);
       int minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
       List<CompoundTag> out = new ArrayList<>();
@@ -189,7 +190,8 @@ final class Backups {
          ListTag list = chunk.getListOrEmpty("Entities");
          if (!list.isEmpty() && !l.areEntitiesLoaded(ChunkPos.pack(cx, cz))) {
             // entities load a few ticks after their chunk; comparing now would respawn ones that still exist
-            skipped.merge("chunks whose entities are not loaded yet (retry in a few seconds)", 1, Integer::sum);
+            skipped.merge("chunks whose entities are still loading (call again in about 5 seconds)", 1, Integer::sum);
+            pending.add(new ChunkPos(cx, cz));
             return;
          }
          for (int i = 0; i < list.size(); i++) {

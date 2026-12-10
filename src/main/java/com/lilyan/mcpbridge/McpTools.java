@@ -795,8 +795,14 @@ public final class McpTools {
       reg(
          "list_backups",
          "Lists the world backups made by the Just Enough Backups mod, newest first (id, type full/partial/differential, creation time). Use an id with restore_area.",
-         schema(),
-         (s, a) -> Backups.json(Backups.list(s))
+         schema("limit|integer|Max backups, newest first (default 20)"),
+         (s, a) -> {
+            List<Backups.Backup> all = Backups.list(s);
+            JsonObject o = new JsonObject();
+            o.addProperty("total", all.size());
+            o.add("backups", Backups.json(all.subList(0, Math.min(all.size(), Math.max(1, intv(a, "limit", 20))))));
+            return o;
+         }
       );
       reg(
          "restore_area",
@@ -830,12 +836,13 @@ public final class McpTools {
             List<Backups.Backup> chain = Backups.chain(all, b);
             boolean dry = bool(a, "dry_run", false);
             Map<String, Integer> skipped = new TreeMap<>();
-            return Edits.loaded(l, x1, z1, x2, z2, () -> {
+            List<net.minecraft.world.level.ChunkPos> pending = new ArrayList<>();
+            Object result = Edits.loaded(l, x1, z1, x2, z2, () -> {
                List<Edits.Entry> diff;
                List<net.minecraft.nbt.CompoundTag> missing;
                try {
                   diff = Backups.diff(l, chain, x1, y1, z1, x2, y2, z2, skipped);
-                  missing = withEntities ? Backups.missingEntities(l, chain, x1, y1, z1, x2, y2, z2, skipped) : List.of();
+                  missing = withEntities ? Backups.missingEntities(l, chain, x1, y1, z1, x2, y2, z2, skipped, pending) : List.of();
                } catch (java.io.IOException e) {
                   throw new java.io.UncheckedIOException("Reading backup " + b.id() + " failed: " + e.getMessage(), e);
                }
@@ -853,6 +860,12 @@ public final class McpTools {
                   skipped.forEach(sk::addProperty);
                   o.add("skipped", sk);
                }
+               if (!pending.isEmpty()) {
+                  // restoring blocks now and entities later would split it into two undo steps; wait for the entities instead
+                  o.addProperty("result", "Entities of " + pending.size() + " chunks are still loading, nothing changed. Call restore_area again in about 5 seconds"
+                     + (dry ? " for the full count." : "."));
+                  return o;
+               }
                if (dry || diff.isEmpty() && missing.isEmpty()) {
                   o.addProperty("result", diff.isEmpty() && missing.isEmpty() ? "Nothing to restore, the area matches the backup." : "Dry run, nothing changed.");
                   return o;
@@ -869,6 +882,10 @@ public final class McpTools {
                }));
                return o;
             });
+            if (!pending.isEmpty()) {
+               Edits.keepLoaded(l, pending, 600); // 30 s, enough for the entities to load and a second call
+            }
+            return result;
          }
       );
 
