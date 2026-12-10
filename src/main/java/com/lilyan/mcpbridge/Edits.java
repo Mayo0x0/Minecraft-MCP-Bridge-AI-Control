@@ -40,16 +40,16 @@ final class Edits {
    private static final Deque<Snapshot> HISTORY = new ArrayDeque<>();
    private static int storedBlocks;
 
-   /** Chunks force-loaded for a while (dimension -> packed chunk -> release tick). */
-   private static final java.util.Map<ResourceKey<Level>, java.util.Map<Long, Integer>> KEPT = new java.util.HashMap<>();
+   /** Chunks force-loaded for a while (dimension -> packed chunk -> release time in ms). Wall clock, because a paused server does not tick. */
+   private static final java.util.Map<ResourceKey<Level>, java.util.Map<Long, Long>> KEPT = new java.util.HashMap<>();
 
    private Edits() {
    }
 
    /** Keeps chunks force-loaded for some ticks so their entities get loaded. Chunks forced by someone else are left alone. */
-   static void keepLoaded(ServerLevel l, List<ChunkPos> chunks, int ticks) {
-      java.util.Map<Long, Integer> mine = KEPT.computeIfAbsent(l.dimension(), k -> new java.util.HashMap<>());
-      int until = l.getServer().getTickCount() + ticks;
+   static void keepLoaded(ServerLevel l, List<ChunkPos> chunks, long millis) {
+      java.util.Map<Long, Long> mine = KEPT.computeIfAbsent(l.dimension(), k -> new java.util.HashMap<>());
+      long until = System.currentTimeMillis() + millis;
       for (ChunkPos c : chunks) {
          long p = ChunkPos.pack(c.x(), c.z());
          if (mine.containsKey(p) || !l.getForceLoadedChunks().contains(p)) {
@@ -64,7 +64,7 @@ final class Edits {
       if (KEPT.isEmpty()) {
          return;
       }
-      int now = s.getTickCount();
+      long now = System.currentTimeMillis();
       KEPT.forEach((dim, mine) -> {
          ServerLevel l = s.getLevel(dim);
          mine.entrySet().removeIf(e -> {

@@ -862,8 +862,9 @@ public final class McpTools {
                }
                if (!pending.isEmpty()) {
                   // restoring blocks now and entities later would split it into two undo steps; wait for the entities instead
-                  o.addProperty("result", "Entities of " + pending.size() + " chunks are still loading, nothing changed. Call restore_area again in about 5 seconds"
-                     + (dry ? " for the full count." : "."));
+                  o.addProperty("result", s.getPlayerCount() == 0
+                     ? "Nothing changed: no player is online, so the server is paused and does not load entities. Ask a player to join, or pass entities false to restore blocks only."
+                     : "Entities of " + pending.size() + " chunks are still loading, nothing changed. Call restore_area again in about 5 seconds" + (dry ? " for the full count." : "."));
                   return o;
                }
                if (dry || diff.isEmpty() && missing.isEmpty()) {
@@ -882,8 +883,8 @@ public final class McpTools {
                }));
                return o;
             });
-            if (!pending.isEmpty()) {
-               Edits.keepLoaded(l, pending, 600); // 30 s, enough for the entities to load and a second call
+            if (!pending.isEmpty() && s.getPlayerCount() > 0) {
+               Edits.keepLoaded(l, pending, 30_000); // enough for the entities to load and a second call
             }
             return result;
          }
